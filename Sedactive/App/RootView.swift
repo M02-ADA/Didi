@@ -12,21 +12,32 @@ struct ContentView: View {
   @Environment(\.scenePhase) private var scenePhase
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var homeExit: FTUEHomeExit?
+  @State private var showsStartMissionSpotlight = false
   @State private var heldPlacementIllustration: Bool?
 
   private enum FTUEHomeExit: Equatable {
+    case celebrating(UUID)
     case covering(UUID)
     case covered(UUID)
     case revealing(UUID)
 
     var opacity: Double {
-      if case .revealing = self { return 0 }
-      return 1
+      switch self {
+      case .celebrating, .revealing: 0
+      case .covering, .covered: 1
+      }
     }
 
     var hidesOutgoingScene: Bool {
-      if case .covering = self { return false }
-      return true
+      switch self {
+      case .celebrating, .covering: false
+      case .covered, .revealing: true
+      }
+    }
+
+    var completionOpacity: Double {
+      if case .revealing = self { return 0 }
+      return 1
     }
   }
   #if DEBUG
@@ -60,6 +71,19 @@ struct ContentView: View {
         .opacity(homeExit?.opacity ?? 0)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
+      if showsStartMissionSpotlight, let homeExit {
+        FTUETrainingCompletionView()
+          .opacity(homeExit.completionOpacity)
+          .accessibilityHidden(homeExit.completionOpacity == 0)
+          .allowsHitTesting(false)
+      }
+    }
+    .task(id: homeExit) {
+      guard case let .celebrating(generation) = homeExit else { return }
+      do { try await Task.sleep(for: .seconds(2)) }
+      catch { return }
+      guard homeExit == .celebrating(generation), !Task.isCancelled else { return }
+      coverHome(generation, flow: flow)
     }
     #if DEBUG
     // Device checks: `-startCameraSetup` opens Camera Setup at launch (same flow as the button).
@@ -74,13 +98,17 @@ struct ContentView: View {
     #endif
     .onChange(of: flow.route) { _, route in
       if route != .liveSetup { heldPlacementIllustration = nil }
+      if route != .selection, homeExit == nil { showsStartMissionSpotlight = false }
     }
     .onChange(of: flow.message) { _, message in
       if message != nil { heldPlacementIllustration = nil }
     }
     .onChange(of: scenePhase) { _, phase in
       if phase == .background {
-        if case let .covering(generation) = homeExit {
+        if case let .celebrating(generation) = homeExit {
+          homeExit = .covering(generation)
+          finishCover(generation, flow: flow)
+        } else if case let .covering(generation) = homeExit {
           // A backgrounded app cannot rely on an animation completion to release camera input.
           finishCover(generation, flow: flow)
         } else if case .revealing = homeExit {
@@ -111,6 +139,7 @@ struct ContentView: View {
           LaserHeistIntroView(flow: flow, onCalibrationEntrance: holdPlacementInstructions)
           #endif
         }
+        .environment(\.ftueStartMissionSpotlight, $showsStartMissionSpotlight)
         .task { revealHome() }
       case .replay:
         replayView(flow: flow)
@@ -142,7 +171,7 @@ struct ContentView: View {
             PlayView(avatarSource: { try VisionK03MailboxPump(bridge: dependencies.visionPoseBridge, mailbox: $0) },
                      onExit: { Task { await flow.closeLiveSetup() } }, liveSession: session,
                      onLiveRetry: { Task { await flow.retryLiveSetup() } }, leanTutorial: flow.leanTutorial,
-                     onTutorialDiamondTimeFinished: { beginHomeExit($0, flow: flow) })
+                     onTutorialDiamondTimeFinished: { beginHomeExit($0, firstTraining: $1, flow: flow) })
               .blur(radius: (flow.leanTutorial.stage == .introduction || flow.leanTutorial.stage == .jumpDuckIntroduction) && !flow.leanTutorial.isSuspended ? 5 : 0)
               .onChange(of: session.summary, initial: true) { _, summary in
                 guard let summary, flow.route == .liveSetup, flow.session === session,
@@ -202,7 +231,7 @@ struct ContentView: View {
         }
   }
 
-  private func beginHomeExit(_ generation: UUID, flow: LaserInputFlow) {
+  private func beginHomeExit(_ generation: UUID, firstTraining: Bool, flow: LaserInputFlow) {
     guard homeExit == nil, !flow.isClosing else { return }
     if flow.route == .liveSetup {
       guard flow.session?.inputConfiguration.sessionGeneration == generation,
@@ -211,6 +240,12 @@ struct ContentView: View {
       guard flow.route == .replay else { return }
     }
 
+    showsStartMissionSpotlight = firstTraining
+    if firstTraining { homeExit = .celebrating(generation) }
+    else { coverHome(generation, flow: flow) }
+  }
+
+  private func coverHome(_ generation: UUID, flow: LaserInputFlow) {
     if reduceMotion {
       homeExit = .covering(generation)
       finishCover(generation, flow: flow)
@@ -227,6 +262,7 @@ struct ContentView: View {
     guard homeExit == .covering(generation) else { return }
     if flow.route == .liveSetup,
        flow.session?.inputConfiguration.sessionGeneration != generation {
+      showsStartMissionSpotlight = false
       homeExit = nil
       return
     }
@@ -238,6 +274,7 @@ struct ContentView: View {
         await flow.closeCompletedLeanTutorial(generation: generation)
         // A replacement session owns its own route. Do not leave it hidden.
         if homeExit == .covered(generation), flow.route == .liveSetup, !flow.isClosing {
+          showsStartMissionSpotlight = false
           homeExit = nil
         }
       }
@@ -246,6 +283,7 @@ struct ContentView: View {
     case .selection:
       revealHome()
     case .diagnostics:
+      showsStartMissionSpotlight = false
       homeExit = nil
     }
   }
@@ -255,7 +293,7 @@ struct ContentView: View {
     if reduceMotion || scenePhase != .active {
       homeExit = nil
     } else {
-      withAnimation(.easeInOut(duration: 0.22), completionCriteria: .removed) {
+      withAnimation(.easeInOut(duration: showsStartMissionSpotlight ? 0.5 : 0.22), completionCriteria: .removed) {
         homeExit = .revealing(generation)
       } completion: {
         if homeExit == .revealing(generation) { homeExit = nil }
@@ -303,7 +341,7 @@ struct ContentView: View {
     } else {
       PlayView(onExit: { flow.leaveReplay() },
                onTutorialDiamondTimeFinished: FTUEOnboardingPreview.isRequested
-                 ? { beginHomeExit($0, flow: flow) } : nil)
+                 ? { beginHomeExit($0, firstTraining: $1, flow: flow) } : nil)
     }
     #else
     PlayView(onExit: { flow.leaveReplay() })

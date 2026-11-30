@@ -13,12 +13,14 @@ struct HomeView: View {
     let highScore: Int
     let onStart: () -> Void
     var onReplayTutorial: (() -> Void)? = nil
+    @Environment(\.ftueStartMissionSpotlight) private var missionSpotlight
     #if DEBUG
     static let showsDebugTools = ProcessInfo.processInfo.arguments.contains("-showHomeDebugTools")
     @State private var showsSFXReplayLab = false
     #endif
 
     var body: some View {
+        let spotlight = missionSpotlight.wrappedValue
         SketchArtboard {
             Image("LaserHeistUI/home-frame")
                 .resizable()
@@ -28,6 +30,9 @@ struct HomeView: View {
             if let onReplayTutorial {
                 HomeTutorialHelpButton(k: k, action: onReplayTutorial)
                     .sketchFrame(x: 1071, y: 34, width: 78, height: 78, k: k)
+                    .disabled(spotlight)
+                    .allowsHitTesting(!spotlight)
+                    .accessibilityHidden(spotlight)
             }
             Image("LaserHeistUI/didi-logo")
                 .resizable()
@@ -35,6 +40,7 @@ struct HomeView: View {
                 .sketchFrame(x: 336, y: 184, width: 539, height: 260, k: k)
                 .accessibilityLabel("DIDI")
                 .accessibilityAddTraits(.isHeader)
+                .accessibilityHidden(spotlight)
 
             Button(action: onStart) {
                 Text("START MISSION!")
@@ -47,6 +53,9 @@ struct HomeView: View {
             .buttonStyle(StartMissionButtonStyle(k: k))
             .sketchFrame(x: 197.6, y: 482, width: 816.3, height: 121.7, k: k)
             .accessibilityIdentifier("startMission")
+            .accessibilityHint(spotlight ? "Dismisses the training guide." : "")
+            .shadow(color: LaserHeistDesign.orangeTop.opacity(spotlight ? 0.95 : 0), radius: 16 * k)
+            .zIndex(1)
 
             Text("HIGH SCORE: \(highScore, format: .number.grouping(.never))")
                 .font(.system(size: 24.4 * k, weight: .medium, design: .monospaced))
@@ -57,10 +66,19 @@ struct HomeView: View {
                 .frame(width: LaserHeistDesign.artboard.width * k)
                 .offset(y: 621 * k)
                 .accessibilityIdentifier("homeHighScore")
+                .accessibilityHidden(spotlight)
+
+            if spotlight {
+                Color.black.opacity(0.66)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                startMissionHint(k)
+                    .zIndex(2)
+            }
         }
         #if DEBUG
         .overlay(alignment: .topLeading) {
-            if Self.showsDebugTools {
+            if Self.showsDebugTools, !spotlight {
                 Button("SFX Replay Lab", systemImage: "waveform") {
                     AudioService.shared.play(.uiTap)
                     showsSFXReplayLab = true
@@ -74,6 +92,32 @@ struct HomeView: View {
         .fullScreenCover(isPresented: $showsSFXReplayLab) { SFXReplayLabView() }
         #endif
     }
+
+    private func startMissionHint(_ k: CGFloat) -> some View {
+        let callout = Color(sketch: 0x2E254B)
+        let edge = LaserHeistDesign.startTop
+        let panel = RoundedRectangle(cornerRadius: 12 * k)
+        return Text("Tap **START MISSION** to begin.")
+            .font(.system(size: 42 * k, weight: .medium))
+            .foregroundStyle(LaserHeistDesign.cream)
+            .lineLimit(1)
+            .padding(.horizontal, 24 * k)
+            .padding(.vertical, 9 * k)
+            .background(callout, in: panel)
+            .overlay(panel.strokeBorder(edge, lineWidth: 2 * k))
+            .overlay(alignment: .bottom) {
+                Rectangle()
+                    .fill(callout)
+                    .frame(width: 14 * k, height: 14 * k)
+                    .rotationEffect(.degrees(45))
+                    .offset(y: 6 * k)
+                    .accessibilityHidden(true)
+            }
+            .sketchFrame(x: 0, y: 400, width: 1210, height: 72, k: k)
+            .accessibilityIdentifier("ftueStartMissionHint")
+            .allowsHitTesting(false)
+    }
+
 }
 
 /// START MISSION! (Sketch "Frame 1"): an angled-corner orange plate with a

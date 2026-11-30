@@ -10,6 +10,7 @@ import SwiftUI
 struct LaserHeistIntroView: View {
     let flow: LaserInputFlow
     @Environment(GameplayHighScore.self) private var highScore
+    @Environment(\.ftueStartMissionSpotlight) private var missionSpotlight
     /// DEBUG: opens the real-camera game scene preview (Edo's PR #31 route,
     /// owned by `ContentView`); `nil` hides the entry.
     var onInGameCamera: (() -> Void)? = nil
@@ -27,6 +28,11 @@ struct LaserHeistIntroView: View {
             switch screen {
             case .home:
                 HomeView(highScore: highScore.highScore, onStart: {
+                    if missionSpotlight.wrappedValue {
+                        AudioService.shared.play(.uiTap)
+                        missionSpotlight.wrappedValue = false
+                        return
+                    }
                     flow.cancelLeanTutorialReplay()
                     show(.introVideo)
                 }, onReplayTutorial: {
@@ -35,7 +41,9 @@ struct LaserHeistIntroView: View {
                     // not mode selection, camera binding, calibration or readiness.
                     show(.setup)
                 })
-                    .overlay(alignment: .bottom) { homeOptions }
+                    .overlay(alignment: .bottom) {
+                        if !missionSpotlight.wrappedValue { homeOptions }
+                    }
                     .transition(.opacity)
             case .introVideo:
                 // The video has its own sound: menu music pauses for it and resumes after.
