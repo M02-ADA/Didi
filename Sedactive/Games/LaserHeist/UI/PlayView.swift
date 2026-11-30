@@ -24,7 +24,7 @@ struct PlayView: View {
     var liveSession: GameSessionCoordinator?
     var onLiveRetry: (() -> Void)?
     var leanTutorial: LeanTutorial?
-    var onTutorialDiamondTimeFinished: ((UUID) -> Void)?
+    var onTutorialDiamondTimeFinished: ((UUID, Bool) -> Void)?
 
     @State private var generation = UUID()
 
@@ -98,7 +98,7 @@ private struct ReplayRoundView: View {
     let onExit: (() -> Void)?
     let suppliedSession: GameSessionCoordinator?
     let tutorial: LeanTutorial?
-    let onTutorialDiamondTimeFinished: ((UUID) -> Void)?
+    let onTutorialDiamondTimeFinished: ((UUID, Bool) -> Void)?
     @State private var needsLeanProjection = true
     @Environment(\.scenePhase) private var scenePhase
     // Render subscriptions outlive the SwiftUI value that installed them. Read current lifecycle
@@ -1327,14 +1327,14 @@ private struct ReplayRoundView: View {
                     }
                     try round.update(at: now, snapshot: snapshot)
                     if round.isComplete {
-                        tutorial.finishDiamondTime(round, generation: generation)
+                        let firstTraining = tutorial.finishDiamondTime(round, generation: generation)
                         if tutorial.stage == .completed {
                             AudioService.shared.play(.roundSuccess)
                         }
                         if tutorial.stage == .completed, let lastFrame, let onTutorialDiamondTimeFinished {
                             // Keep the last rendered scene and HUD until the root's cover is opaque.
                             diamondExitFrame = lastFrame
-                            onTutorialDiamondTimeFinished(generation)
+                            onTutorialDiamondTimeFinished(generation, firstTraining)
                         } else {
                             retireTutorialDiamondTime()
                         }
