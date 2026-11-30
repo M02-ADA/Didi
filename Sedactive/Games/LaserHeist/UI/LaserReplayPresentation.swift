@@ -488,7 +488,8 @@ final class LaserReplayPresentation {
                              upcomingVaultIn: session.isCompleteReplay
                                 ? Self.upcomingVaultIn(state: state, activityDuration: session.activityDuration)
                                 : session.liveVaultIn,
-                             finalVault: session.finalVaultEntry, showsPawBoard: session.showsDiamondTimePaws)
+                             finalVault: session.finalVaultEntry, showsPawBoard: session.showsDiamondTimePaws,
+                             usesLiveFinalGatePassage: !session.isReplay)
         }
         if session.phase == .running, state.phase == .diamondTime, let entry = session.finalVaultEntry {
             soundFinalVaultTurn(entry)

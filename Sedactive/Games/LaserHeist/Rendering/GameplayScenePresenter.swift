@@ -202,7 +202,8 @@ final class GameplayScenePresenter {
     /// - Parameter finalVault: the live session's final vault entry; `nil` before it and in
     ///   replay, where Diamond Time shows the vault room at once.
     func apply(state: LaserGameState, events: [GameEvent], snapshot: BodySnapshot?, upcomingVaultIn: Double? = nil,
-               finalVault entry: LaserFinalVaultEntry? = nil, showsPawBoard: Bool = false) {
+               finalVault entry: LaserFinalVaultEntry? = nil, showsPawBoard: Bool = false,
+               usesLiveFinalGatePassage: Bool = false) {
         if generation != state.sessionGeneration {
             reset()
             generation = state.sessionGeneration
@@ -215,7 +216,10 @@ final class GameplayScenePresenter {
         let approach = finalVault.update(stage)
         showPawBoard(showsPawBoard)
         travel(state: state, to: time, upcomingVaultIn: upcomingVaultIn, holding: vault.holdsTravel(for: state))
-        vault.update(state: state, travelDistance: travelDistance + approach, upcomingVaultIn: upcomingVaultIn)
+        let finalGateElapsed = usesLiveFinalGatePassage && state.phase == .diamondTime && state.vault?.opened == true
+            ? entry?.elapsed : nil
+        vault.update(state: state, travelDistance: travelDistance + (finalGateElapsed == nil ? approach : 0),
+                     upcomingVaultIn: upcomingVaultIn, finalApproachElapsed: finalGateElapsed)
         // The corridor itself, with any distance a gate's approach glide covered (`VaultPresentation.glide`):
         // the door stays fixed in the corridor while both close a skipped gap. Cosmetic only.
         scene.setTravelDistance(travelDistance + approach + vault.corridorCatchUp)
