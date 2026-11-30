@@ -28,19 +28,20 @@ struct LaserHeistIntroView: View {
             switch screen {
             case .home:
                 HomeView(highScore: highScore.highScore, onStart: {
-                    if missionSpotlight.wrappedValue {
-                        AudioService.shared.play(.uiTap)
-                        missionSpotlight.wrappedValue = false
-                        return
-                    }
+                    guard flow.leanTutorial.isCompleted else { return }
+                    missionSpotlight.wrappedValue = false
                     flow.cancelLeanTutorialReplay()
                     show(.introVideo)
                 }, onReplayTutorial: {
-                    guard flow.requestLeanTutorialReplay() else { return }
+                    // Initial training enters through the same placement screen, without marking
+                    // the visit as a replay. Completion can then distinguish it from Help.
+                    if flow.leanTutorial.isCompleted {
+                        guard flow.requestLeanTutorialReplay() else { return }
+                    }
                     // The actual corridor/FTUE needs accepted setup. Help skips the story detour,
                     // not mode selection, camera binding, calibration or readiness.
                     show(.setup)
-                })
+                }, requiresTraining: !flow.leanTutorial.isCompleted)
                     .overlay(alignment: .bottom) {
                         if !missionSpotlight.wrappedValue { homeOptions }
                     }
@@ -87,7 +88,7 @@ struct LaserHeistIntroView: View {
         #if DEBUG
         // Explicit Simulator visual QA only. Reuse the existing synthetic FTUE fixture;
         // production always follows the real setup path below.
-        if FTUEOnboardingPreview.isRequested ||
+        if (FTUEOnboardingPreview.isRequested && !flow.leanTutorial.isCompleted) ||
             (ProcessInfo.processInfo.arguments.contains("-homeHelpFTUEPreview") && flow.tutorialReplayRequested) {
             if flow.tutorialReplayRequested { LeanFTUEPreviewLaunch.requestManualReplay() }
             flow.showReplay()

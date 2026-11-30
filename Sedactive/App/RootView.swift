@@ -71,7 +71,7 @@ struct ContentView: View {
         .opacity(homeExit?.opacity ?? 0)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
-      if showsStartMissionSpotlight, let homeExit {
+      if let homeExit {
         FTUETrainingCompletionView()
           .opacity(homeExit.completionOpacity)
           .accessibilityHidden(homeExit.completionOpacity == 0)
@@ -241,8 +241,7 @@ struct ContentView: View {
     }
 
     showsStartMissionSpotlight = firstTraining
-    if firstTraining { homeExit = .celebrating(generation) }
-    else { coverHome(generation, flow: flow) }
+    homeExit = .celebrating(generation)
   }
 
   private func coverHome(_ generation: UUID, flow: LaserInputFlow) {

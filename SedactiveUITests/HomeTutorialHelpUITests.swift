@@ -11,18 +11,14 @@ final class HomeTutorialHelpUITests: XCTestCase {
         let start = app.buttons["startMission"]
         let next = app.buttons["setupNext"]
 
-        func openPlacement() {
-            XCTAssertTrue(start.waitForExistence(timeout: 15))
-            XCTAssertFalse(next.exists)
-            start.tap()
-            let skip = app.buttons["skipIntroVideo"]
-            XCTAssertTrue(skip.waitForExistence(timeout: 15))
-            skip.tap()
-            XCTAssertTrue(next.waitForExistence(timeout: 15))
-        }
+        let help = app.buttons["replayTutorial"]
+        let welcome = app.descendants(matching: .any)["ftueWelcomeHint"]
 
         app.launch()
-        openPlacement()
+        XCTAssertTrue(welcome.waitForExistence(timeout: 15))
+        XCTAssertFalse(start.exists && start.isEnabled)
+        help.tap()
+        XCTAssertTrue(next.waitForExistence(timeout: 15))
         XCUIDevice.shared.press(.home)
         XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10))
         app.activate()
@@ -31,8 +27,9 @@ final class HomeTutorialHelpUITests: XCTestCase {
 
         app.terminate()
         app.launch()
-        XCTAssertTrue(start.waitForExistence(timeout: 15))
+        XCTAssertTrue(welcome.waitForExistence(timeout: 15))
         XCTAssertFalse(next.exists)
+        XCTAssertFalse(start.exists && start.isEnabled)
     }
 
     func testOnboardingCompletionAndHelpReplayReturnHome() {
@@ -55,48 +52,55 @@ final class HomeTutorialHelpUITests: XCTestCase {
             add(attachment)
         }
 
+        let welcome = elements["ftueWelcomeHint"]
         app.launch()
-        XCTAssertTrue(start.waitForExistence(timeout: 15))
-        start.tap()
-        let skip = app.buttons["skipIntroVideo"]
-        XCTAssertTrue(skip.waitForExistence(timeout: 15))
-        skip.tap()
+        XCTAssertTrue(welcome.waitForExistence(timeout: 15))
+        XCTAssertFalse(start.exists && start.isEnabled, "Start Mission is locked before training")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.65)).tap()
+        XCTAssertTrue(welcome.exists, "Tapping the dimmed mission button cannot leave Home")
+        XCTAssertFalse(app.buttons["skipIntroVideo"].exists)
+        XCTAssertTrue(help.isHittable)
+        capture("first-welcome-tutorial-spotlight")
+        help.tap()
         XCTAssertTrue(next.waitForExistence(timeout: 15))
-        capture("first-mission-placement")
+        XCTAssertFalse(app.buttons["skipIntroVideo"].exists, "First training opens directly from Help")
+        capture("first-training-placement")
         for visit in 1...2 {
             next.tap()
             XCTAssertTrue(elements["leanTutorialTitle"].waitForExistence(timeout: 45))
             XCTAssertTrue(app.staticTexts["RETRIEVE THE DIAMONDS"].waitForExistence(timeout: 130))
             capture("synthetic-diamond-time-\(visit)")
             XCTAssertFalse(elements["roundCountdown"].exists)
-            if visit == 1 {
-                XCTAssertTrue(completion.waitForExistence(timeout: 35), "First completion should acknowledge the training")
-                XCTAssertTrue(completion.label.contains("You’re ready for the mission!"))
-                capture("first-training-completion")
-            }
+            XCTAssertTrue(completion.waitForExistence(timeout: 35), "Both initial training and replay receive a send-off")
+            XCTAssertTrue(completion.label.contains("You’re ready for the mission!"))
+            capture("training-completion-\(visit)")
             XCTAssertTrue(start.wait(for: \.isHittable, toEqual: true, timeout: 55),
                           "START MISSION is interactive after the reveal")
+            XCTAssertFalse(welcome.exists)
+            XCTAssertFalse(elements["gameplayProgressBar"].exists)
+            XCTAssertFalse(elements["roundCountdown"].exists)
+            XCTAssertFalse(app.staticTexts["RETRIEVE THE DIAMONDS"].exists)
             if visit == 1 {
                 XCTAssertTrue(hint.exists, "Only first completion highlights START MISSION")
                 XCTAssertFalse(help.exists && help.isEnabled, "The guide focuses on START MISSION")
                 capture("first-start-mission-spotlight")
                 start.tap()
-                XCTAssertTrue(hint.waitForNonExistence(timeout: 5))
-                XCTAssertFalse(app.buttons["skipIntroVideo"].exists, "The guided tap dismisses the spotlight on Home")
+                XCTAssertTrue(app.buttons["skipIntroVideo"].waitForExistence(timeout: 10),
+                              "The first tap starts the normal mission flow")
+                XCTAssertFalse(hint.exists)
             } else {
                 XCTAssertFalse(completion.exists)
                 XCTAssertFalse(hint.exists, "Help replay returns to ordinary Home")
+                XCTAssertTrue(help.isHittable)
+                capture("home-after-replay")
             }
-            XCTAssertTrue(help.isHittable, "Help is interactive on ordinary Home")
-            XCTAssertFalse(elements["gameplayProgressBar"].exists)
-            XCTAssertFalse(elements["roundCountdown"].exists)
-            XCTAssertFalse(app.staticTexts["RETRIEVE THE DIAMONDS"].exists)
-            capture("home-after-completion-\(visit)")
             app.terminate()
             app.launch()
             XCTAssertTrue(help.waitForExistence(timeout: 15))
             XCTAssertFalse(next.exists)
             XCTAssertFalse(hint.exists, "A cold launch must not redisplay the guide")
+            XCTAssertFalse(welcome.exists)
+            XCTAssertTrue(start.isEnabled)
             if visit == 1 {
                 help.tap()
                 XCTAssertTrue(next.waitForExistence(timeout: 10))
