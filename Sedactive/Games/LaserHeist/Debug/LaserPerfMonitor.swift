@@ -42,6 +42,8 @@ final class LaserPerfMonitor {
     static let shared = LaserPerfMonitor()
     /// The camera pipeline's statistics (set once by the app in DEBUG).
     static var cameraStatistics: (@Sendable () -> CameraCaptureStatistics)?
+    /// The camera's window maxima since the last line (`CameraCaptureMetrics.takeWindow`).
+    static var cameraWindow: (@Sendable () -> (deliveryGap: Double, completionGap: Double, slowest: Double))?
 
     /// The run's log file (Documents), opened by `start()`.
     private static var file: FileHandle?
@@ -238,6 +240,8 @@ final class LaserPerfMonitor {
         guard let stats = cameraStatistics?() else { return "" }
         func ms(_ v: Double?) -> String { v.map { String(format: "%.1f", $0) } ?? "-" }
         return " · camera \(stats.processingFPS.map { String(format: "%.1f", $0) } ?? "-") fps processed, processing p50 \(ms(stats.processing.p50MS)) p95 \(ms(stats.processing.p95MS)) ms, wait p95 \(ms(stats.wait.p95MS)) ms, capture→done p95 \(ms(stats.endToEnd.p95MS)) ms, rejects \(stats.processingRejects), pixel bytes \(stats.ownedPixelBytes / 1024) KB"
+            + ((cameraWindow?()).map { String(format: ", max frame gap %.0f ms, max result gap %.0f ms, slowest frame %.0f ms",
+                                                $0.deliveryGap * 1000, $0.completionGap * 1000, $0.slowest * 1000) } ?? "")
     }
 }
 #endif

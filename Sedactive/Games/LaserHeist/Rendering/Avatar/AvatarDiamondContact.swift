@@ -15,6 +15,22 @@ nonisolated struct AvatarDiamondContactCapsule {
         return simd_length_squared(center - (start + projection * segment)) <= reach * reach
     }
 
+    /// A pickup's sphere swept from its previous presented sample to this one, clipped to the start
+    /// of its pickup window (`entry`): its travel between frames, so a contact between two samples
+    /// is not skipped. No usable previous sample (none, stale or out of order): the sphere alone.
+    static func sweep(from previous: (center: SIMD3<Float>, time: Double)?, to sphere: (center: SIMD3<Float>, radius: Float),
+                      at time: Double, entry: Double) -> Self {
+        var start = sphere.center
+        if let previous {
+            let interval = time - previous.time
+            if interval > 0, interval <= LiveAvatarPresenter.maximumPoseAge {
+                let skipped = max(0, entry - previous.time)
+                start = previous.center + Float(min(1, skipped / interval)) * (sphere.center - previous.center)
+            }
+        }
+        return .init(start: start, end: sphere.center, radius: sphere.radius)
+    }
+
     /// Closest points on two finite segments, with endpoint checks for parallel or degenerate cases.
     func overlaps(_ sweep: AvatarDiamondContactCapsule) -> Bool {
         if overlaps(center: sweep.start, radius: sweep.radius) || overlaps(center: sweep.end, radius: sweep.radius)

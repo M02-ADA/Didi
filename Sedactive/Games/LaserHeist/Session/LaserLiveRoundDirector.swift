@@ -264,7 +264,15 @@ nonisolated struct LaserLiveRoundDirector: Sendable {
             return nil
         }
         for heart in try heartPlanner.normalHearts(minute: minute, from: time, until: boundary, avoiding: diamonds) {
-            planned.append((heart.spawnedAt, .heart(heart, boundary: boundary)))
+            // A heart restores the TEAM's health, so in co-op either avatar may collect it, as with
+            // corridor diamonds (1 December 2026): it keeps its lane for placement only. Per-lane
+            // eligibility ignored the partner's real contact with a heart placed between the two
+            // mascots (some lie on the centre line, reachable by the partner after a 10 cm lean).
+            let shared = roster.count == 1 ? heart : try LaserDiamondSpawn(
+                id: heart.id, position: heart.position, eligiblePlayers: Set(roster),
+                spawnedAt: heart.spawnedAt, entry: heart.entry, exit: heart.exit,
+                placementPlayer: heart.eligiblePlayers.first)
+            planned.append((shared.spawnedAt, .heart(shared, boundary: boundary)))
         }
         pending = planned.enumerated().sorted {
             $0.element.0 == $1.element.0 ? $0.offset < $1.offset : $0.element.0 < $1.element.0

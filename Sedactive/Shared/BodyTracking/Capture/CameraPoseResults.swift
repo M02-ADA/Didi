@@ -712,7 +712,15 @@ nonisolated final class CameraTrackingGate: Sendable {
       acceptedContextRevision:s.body.acceptedRevision,freshness:policy.freshness)
   }
   func readBody() -> LiveBodyInputRead {
-    state.withLock {
+    #if DEBUG
+    let requested = DispatchTime.now().uptimeNanoseconds
+    var acquired = requested
+    defer { TrackingGateProbe.recordRead(requested: requested, acquired: acquired, released: DispatchTime.now().uptimeNanoseconds) }
+    #endif
+    return state.withLock {
+      #if DEBUG
+      acquired = DispatchTime.now().uptimeNanoseconds
+      #endif
       let time = now(); expire(&$0, at: time); $0.body.calibration.expire(at: time)
       $0.body.reapSubscription()
       let active = $0.active && $0.foreground && !$0.body.stopped && $0.context == $0.body.source
@@ -777,7 +785,14 @@ nonisolated final class CameraTrackingGate: Sendable {
   }
   func finishMask(_ observation: PersonMaskObservation, pose: CameraPoseResult,
     admission: CameraTrackingAdmission, receipt: PlayerTrackingSnapshot) {
+    #if DEBUG
+    var acquired: UInt64 = 0
+    defer { TrackingGateProbe.recordWorkerHold(acquired: acquired, released: DispatchTime.now().uptimeNanoseconds) }
+    #endif
     state.withLock {
+      #if DEBUG
+      acquired = DispatchTime.now().uptimeNanoseconds
+      #endif
       let time = now()
       #if DEBUG
       if let stamp = admission.calibration, $0.body.calibration.admission == stamp,
@@ -1072,3 +1087,40 @@ nonisolated final class CameraTrackingGate: Sendable {
     }
   }
 }
+
+#if DEBUG
+/// DEBUG-only measurement of the tracking gate's lock during setup (calibration freeze
+/// investigation, 1 December 2026): how often main-actor code reads the whole body state
+/// (`readBody`), how long each read holds the lock and waits for it, and how long the camera
+/// worker holds it to commit a calibration sample (`finishMask`). Reported and reset by
+/// `[LaserCalibBeat]`. Measurement only: it changes no state, order or timing decision.
+nonisolated enum TrackingGateProbe {
+  struct Stats: Sendable {
+    var reads = 0
+    var readHeld: UInt64 = 0, readHeldMax: UInt64 = 0
+    var readWaited: UInt64 = 0, readWaitedMax: UInt64 = 0
+    var workerHolds = 0, workerHeldMax: UInt64 = 0
+  }
+  private static let stats = Mutex(Stats())
+  static func recordRead(requested: UInt64, acquired: UInt64, released: UInt64) {
+    let held = released &- acquired, waited = acquired &- requested
+    stats.withLock {
+      $0.reads += 1
+      $0.readHeld &+= held; $0.readHeldMax = max($0.readHeldMax, held)
+      $0.readWaited &+= waited; $0.readWaitedMax = max($0.readWaitedMax, waited)
+    }
+  }
+  static func recordWorkerHold(acquired: UInt64, released: UInt64) {
+    guard acquired > 0 else { return }
+    stats.withLock { $0.workerHolds += 1; $0.workerHeldMax = max($0.workerHeldMax, released &- acquired) }
+  }
+  /// The counters since the last call, then zeroed.
+  static func take() -> Stats { stats.withLock { let value = $0; $0 = Stats(); return value } }
+  static func summary(_ s: Stats, seconds: Double) -> String {
+    func ms(_ ns: UInt64) -> String { String(format: "%.2f", Double(ns) / 1e6) }
+    let mean = s.reads > 0 ? s.readHeld / UInt64(s.reads) : 0
+    return "gate reads \(s.reads) (\(String(format: "%.0f", Double(s.reads) / max(seconds, 1e-6)))/s) held mean \(ms(mean)) max \(ms(s.readHeldMax)) total \(ms(s.readHeld)) ms"
+      + " · waited max \(ms(s.readWaitedMax)) total \(ms(s.readWaited)) ms · worker holds \(s.workerHolds) max \(ms(s.workerHeldMax)) ms"
+  }
+}
+#endif

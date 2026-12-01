@@ -3,6 +3,7 @@
 //  Sedactive
 //
 
+import Metal
 import RealityKit
 import UIKit
 
@@ -53,9 +54,29 @@ enum LaserGateArt {
     /// one beam rather than a stack of stripes. The falloff is steep, so the
     /// beam's visual weight sits on its core (on a DUCK beam, its judged lower
     /// edge) rather than drifting up into a tall haze.
-    static let halo = material("halo", width: 4, height: 128) { _, v in
-        (coral.mix(spill, min(1, v * 2.5)), 0.8 * pow(1 - v, 4.5))
-    }
+    ///
+    /// Light, not a surface: it never writes depth. The beam stands in the mascots' plane; a halo
+    /// quad that wrote depth and happened to draw before the translucent mascots hid the body
+    /// behind its whole rectangle, clear texels included (a band of corridor through Lemon around
+    /// a vertical beam, iPad, 1 December 2026). Depth is still tested, so walls still hide it.
+    static let halo: UnlitMaterial = {
+        var glow = material("halo", width: 4, height: 128) { _, v in
+            (coral.mix(spill, min(1, v * 2.5)), 0.8 * pow(1 - v, 4.5))
+        }
+        glow.writesDepth = false
+        // Clamped, not repeated (1 December 2026): with the default wrap, filtering at the quad's
+        // outer edge (v = 1, alpha 0) blended in the bright texel from its inner edge (v = 0), so a
+        // thin red hairline stood apart from the glow on both sides of every beam.
+        if let resource = glow.color.texture?.resource {
+            let sampler = MTLSamplerDescriptor()
+            sampler.sAddressMode = .clampToEdge
+            sampler.tAddressMode = .clampToEdge
+            sampler.minFilter = .linear
+            sampler.magFilter = .linear
+            glow.color = .init(tint: .white, texture: .init(resource, sampler: .init(sampler)))
+        }
+        return glow
+    }()
     /// A soft symmetric glow (around the riser where two halves step between heights).
     static let softGlow = material("softGlow", width: 32, height: 32) { u, v in
         let d = max(abs(u - 0.5), abs(v - 0.5)) * 2
@@ -104,25 +125,25 @@ enum LaserGateArt {
         return (color, 1 - smoothstep(0.92, 1, r))
     }
     /// Camera-facing light at the aperture: readable at any distance, even when the lens is edge-on.
-    static let flare = material("flare", width: 64, height: 64) { u, v in
+    static let flare = light(material("flare", width: 64, height: 64) { u, v in
         let r = hypot(u - 0.5, v - 0.5) * 2
         let color = hot.mix(coral, smoothstep(0, 0.35, r))
         return (color, max(0, 1 - smoothstep(0.08, 1, r)) * (r < 0.16 ? 1 : 0.75 * exp(-3 * (r - 0.16))))
-    }
-    static let offFlare = material("offFlare", width: 32, height: 32) { u, v in
+    })
+    static let offFlare = light(material("offFlare", width: 32, height: 32) { u, v in
         let r = hypot(u - 0.5, v - 0.5) * 2
         return (off, 0.55 * max(0, 1 - r) * max(0, 1 - r))
-    }
+    })
     /// The emitter's light on its wall.
     static let splash = material("splash", width: 64, height: 64) { u, v in
         let r = hypot(u - 0.5, v - 0.5) * 2
         return (spill, 0.5 * exp(-pow(r / 0.45, 2)) * (1 - smoothstep(0.85, 1, r)))
     }
     /// The charge ring that gathers into the aperture during the warning.
-    static let ring = material("ring", width: 64, height: 64) { u, v in
+    static let ring = light(material("ring", width: 64, height: 64) { u, v in
         let r = hypot(u - 0.5, v - 0.5) * 2
         return (coral.mix(hot, 0.3), max(0, 1 - abs(r - 0.82) / 0.1))
-    }
+    })
     /// The wall plate: a rounded violet panel with a lavender rim, a recess around the aperture and two bolts.
     static let plateMaterial = material("plate", width: 96, height: 120) { u, v in
         let x = (u - 0.5) * 0.34, y = (v - 0.5) * 0.42
@@ -151,6 +172,17 @@ enum LaserGateArt {
     static let barrelMesh = MeshResource.generateBox(width: 1, height: 0.12, depth: 0.12, cornerRadius: 0.02)
 
     // MARK: Building
+
+    /// A light quad (flare, ring) that never writes depth (1 December 2026). These stand just in
+    /// front of the beam's glow at each aperture; one that wrote depth and drew first hid the glow
+    /// behind its whole square, transparent corners included, so the glow stopped in a hard line
+    /// above the floor receiver (and below the emitter) while the opaque core ran on. Depth is
+    /// still tested, so the hardware and walls in front of them still hide them.
+    private static func light(_ material: UnlitMaterial) -> UnlitMaterial {
+        var light = material
+        light.writesDepth = false
+        return light
+    }
 
     /// Also used by `VerticalLaser` for its own hardware colours.
     static func flat(_ color: RGB) -> UnlitMaterial {
