@@ -24,14 +24,21 @@ struct HomeView: View {
         let missionIsHighlighted = missionSpotlight.wrappedValue && !requiresTraining
         let hasSpotlight = requiresTraining || missionIsHighlighted
         SketchArtboard {
-            Image("LaserHeistUI/home-frame")
-                .resizable()
-                .scaledToFill()
-                .sketchBackdrop()
-        } content: { k in
+            VaultFrameBackdrop()
+        } content: { k, viewport in
+            // Match the backdrop's vertical anchors across iPad ratios while
+            // keeping each control, logo and callout scaled uniformly.
+            let designHeight = LaserHeistDesign.artboard.height
+            let extraHeight = viewport.height - designHeight * k
+            let verticalAdjustment: (CGFloat) -> CGFloat = { y in
+                viewport.minY + extraHeight * (y / designHeight)
+            }
+            let helpOffset = verticalAdjustment(34)
+            let missionOffset = verticalAdjustment(482)
             if let onReplayTutorial {
                 HomeTutorialHelpButton(k: k, action: onReplayTutorial)
                     .sketchFrame(x: 1071, y: 34, width: 78, height: 78, k: k)
+                    .offset(y: helpOffset)
                     .disabled(missionIsHighlighted)
                     .allowsHitTesting(!missionIsHighlighted)
                     .accessibilityHidden(missionIsHighlighted)
@@ -44,6 +51,7 @@ struct HomeView: View {
                 .resizable()
                 .shadow(color: .black.opacity(0.23), radius: 4.5 * k, x: 8 * k, y: 4 * k)
                 .sketchFrame(x: 336, y: 184, width: 539, height: 260, k: k)
+                .offset(y: verticalAdjustment(184))
                 .accessibilityLabel("DIDI")
                 .accessibilityAddTraits(.isHeader)
                 .accessibilityHidden(hasSpotlight)
@@ -58,6 +66,7 @@ struct HomeView: View {
             }
             .buttonStyle(StartMissionButtonStyle(k: k))
             .sketchFrame(x: 197.6, y: 482, width: 816.3, height: 121.7, k: k)
+            .offset(y: missionOffset)
             .accessibilityIdentifier("startMission")
             .disabled(requiresTraining)
             .allowsHitTesting(!requiresTraining)
@@ -72,19 +81,23 @@ struct HomeView: View {
                 .lineLimit(1)
                 .fixedSize()
                 .frame(width: LaserHeistDesign.artboard.width * k)
-                .offset(y: 621 * k)
+                .offset(y: 621 * k + verticalAdjustment(621))
                 .accessibilityIdentifier("homeHighScore")
                 .accessibilityHidden(hasSpotlight)
 
             if hasSpotlight {
                 Color.black.opacity(0.66)
+                    .frame(width: viewport.width, height: viewport.height)
+                    .offset(x: viewport.minX, y: viewport.minY)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
                 if requiresTraining {
                     welcomeTrainingHint(k)
+                        .offset(y: helpOffset)
                         .zIndex(2)
                 } else {
                     startMissionHint(k)
+                        .offset(y: missionOffset)
                         .zIndex(2)
                 }
             }
