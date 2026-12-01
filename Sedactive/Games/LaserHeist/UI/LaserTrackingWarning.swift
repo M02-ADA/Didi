@@ -243,7 +243,7 @@ struct LaserTrackingWarningScreen: View {
                 .accessibilityLabel("Please fix your standing position")
                 .accessibilityHint(warning.detail)
                 .accessibilityIdentifier("trackingWarning")
-            HStack(spacing: 14) {
+            HStack(spacing: 14 * k) {
                 switch warning.primary {
                 case .recalibrate:
                     Button("Recalibrate", action: recalibrate)
@@ -261,6 +261,7 @@ struct LaserTrackingWarningScreen: View {
                 }
                 Button("Leave", role: .cancel, action: leave).buttonStyle(.bordered).tint(Self.cream)
             }
+            .font(.system(size: max(16, 17 * k), weight: .medium))
             .controlSize(.large)
             .disabled(busy)
             // Keep the controls below the frame without shrinking the artwork.
