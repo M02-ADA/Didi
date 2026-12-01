@@ -198,26 +198,52 @@ struct LaserRoundPauseNoticeView: View {
     var continueRound: () -> Void = {}
 
     var body: some View {
-        HStack(spacing: 16) {
-            Image(systemName: "pause.circle.fill").font(.title).foregroundStyle(LaserTrackingWarningScreen.cream)
+        GeometryReader { viewport in
+            let artboard = LaserHeistDesign.artboard
+            let scale = min(viewport.size.width / artboard.width, viewport.size.height / artboard.height)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 16) {
+                    message
+                    continueButton
+                }
+                .fixedSize(horizontal: true, vertical: false)
+
+                VStack(spacing: 12) {
+                    message
+                    continueButton
+                }
+            }
+            .padding(.horizontal, 24).padding(.vertical, 16)
+            .background(LaserTrackingWarningScreen.frameBottom.opacity(0.92), in: .rect(cornerRadius: 22))
+            .overlay(RoundedRectangle(cornerRadius: 22).strokeBorder(LaserTrackingWarningScreen.cream.opacity(0.35), lineWidth: 2))
+            .frame(maxWidth: 900)
+            .padding(.horizontal, 16)
+            // Use the HUD's artboard scale to keep the notice below its score and progress bars.
+            .padding(.top, 200 * scale)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        }
+        .preferredColorScheme(.dark)
+    }
+
+    private var message: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "pause.circle.fill")
+                .font(.title)
                 .accessibilityHidden(true)
             Text(notice.text)
                 .font(.title3.weight(.semibold))
-                .foregroundStyle(LaserTrackingWarningScreen.cream)
-                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("roundPauseNotice")
-            if notice.offersContinue {
-                Button("Continue", action: continueRound)
-                    .buttonStyle(.borderedProminent).tint(.orange).foregroundStyle(.black).controlSize(.large)
-            }
         }
-        .padding(.horizontal, 24).padding(.vertical, 16)
-        .background(LaserTrackingWarningScreen.frameBottom.opacity(0.92), in: .rect(cornerRadius: 22))
-        .overlay(RoundedRectangle(cornerRadius: 22).strokeBorder(LaserTrackingWarningScreen.cream.opacity(0.35), lineWidth: 2))
-        .frame(maxWidth: 900)
-        .padding(.top, 200)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .preferredColorScheme(.dark)
+        .foregroundStyle(LaserTrackingWarningScreen.cream)
+    }
+
+    @ViewBuilder
+    private var continueButton: some View {
+        if notice.offersContinue {
+            Button("Continue", action: continueRound)
+                .buttonStyle(.borderedProminent).tint(.orange).foregroundStyle(.black).controlSize(.large)
+        }
     }
 }
 
