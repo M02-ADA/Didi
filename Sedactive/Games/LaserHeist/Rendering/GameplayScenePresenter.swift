@@ -136,15 +136,15 @@ final class GameplayScenePresenter {
     ///     the pool's expected peak (encounters added later are still shown).
     ///   - showsDebugMarkers: replay body and band-edge markers (Debug aid).
     init(scene: LaserScene, configuration: LaserRoundConfiguration, encounters: [LaserEncounter],
-         showsDebugMarkers: Bool = false) {
+         showsDebugMarkers: Bool = false, usesDoorwayAlphaCutout: Bool = false) {
         self.scene = scene
         self.configuration = configuration
         capacity = Self.capacity(for: encounters, configuration: configuration,
                                  approachLead: Self.approachLead(in: scene))
         vault = VaultPresentation(scene: scene, configuration: configuration)
         diamondTime = DiamondTimePresentation(scene: scene)
-        normalDiamonds = NormalDiamondPresentation(scene: scene)
-        finalVault = FinalVaultPresentation(scene: scene)
+        normalDiamonds = NormalDiamondPresentation(scene: scene, auraWritesDepth: false)
+        finalVault = FinalVaultPresentation(scene: scene, usesDoorwayAlphaCutout: usesDoorwayAlphaCutout)
         verticalLasers = VerticalLaserLayer(scene: scene)
         // The verdict feedback comes from the presenter's own `targetJudged` events, for every move.
         verticalLasers.reportsOutcomes = false
@@ -202,7 +202,8 @@ final class GameplayScenePresenter {
     /// - Parameter finalVault: the live session's final vault entry; `nil` before it and in
     ///   replay, where Diamond Time shows the vault room at once.
     func apply(state: LaserGameState, events: [GameEvent], snapshot: BodySnapshot?, upcomingVaultIn: Double? = nil,
-               finalVault entry: LaserFinalVaultEntry? = nil, showsPawBoard: Bool = false) {
+               finalVault entry: LaserFinalVaultEntry? = nil, showsPawBoard: Bool = false,
+               usesLiveFinalGatePassage: Bool = false) {
         if generation != state.sessionGeneration {
             reset()
             generation = state.sessionGeneration
@@ -215,7 +216,10 @@ final class GameplayScenePresenter {
         let approach = finalVault.update(stage)
         showPawBoard(showsPawBoard)
         travel(state: state, to: time, upcomingVaultIn: upcomingVaultIn, holding: vault.holdsTravel(for: state))
-        vault.update(state: state, travelDistance: travelDistance + approach, upcomingVaultIn: upcomingVaultIn)
+        let finalGateElapsed = usesLiveFinalGatePassage && state.phase == .diamondTime && state.vault?.opened == true
+            ? entry?.elapsed : nil
+        vault.update(state: state, travelDistance: travelDistance + (finalGateElapsed == nil ? approach : 0),
+                     upcomingVaultIn: upcomingVaultIn, finalApproachElapsed: finalGateElapsed)
         // The corridor itself, with any distance a gate's approach glide covered (`VaultPresentation.glide`):
         // the door stays fixed in the corridor while both close a skipped gap. Cosmetic only.
         scene.setTravelDistance(travelDistance + approach + vault.corridorCatchUp)
@@ -313,8 +317,9 @@ final class GameplayScenePresenter {
     private func soundVault(_ state: LaserGameState) {
         guard let current = state.vault, endedAt == nil else { return }
         let count = current.buttons.values.reduce(0) { $0 + $1.count }
-        // Only while the door is still shut: once it opens, buttons are no longer part of the task.
-        if let seen = vaultButtonsSeen, seen.id == current.id, count > seen.count, !current.opened, state.phase == .vault {
+        // The last accepted button can arrive in the same frame as the door opens.
+        if let seen = vaultButtonsSeen, seen.id == current.id, count > seen.count,
+           state.phase == .vault || current.opened {
             onSound?(.vaultButton)
         }
         vaultButtonsSeen = (current.id, count)
@@ -378,8 +383,13 @@ final class GameplayScenePresenter {
                 onSound?(.vaultOpen)
             case .coopGateFailed(let gateID):
                 vault.markFailed(gateID)
-            case .roundEnded:
+            case .roundEnded(let outcome):
                 endedAt = endedAt ?? event.gameTime
+                // Shared health is gone: the whole team falls, in the fatal HIT's own frame
+                // (`MascotDefeat`; presentation only, the outcome is already final).
+                if outcome == .healthDepleted, let cast = TeamDefeatCast(events: events, generation: state.sessionGeneration) {
+                    scene.robotAvatars?.startTeamDefeat(cast)
+                }
             case .phaseChanged(.diamondTime):
                 diamondTimeStartedAt = event.gameTime
                 onSound?(.diamondTime)
@@ -770,19 +780,22 @@ final class GameplayScenePresenter {
     }
 
     private func soundMovementBar(_ timing: LaserTimingPresentation?) {
-        guard scene.timingVariant == .converging, let timing, timing.showsArrowBar else { return }
+        guard scene.timingVariant == .converging,
+              let cue = Self.movementBarSound(timing),
+              cuedAttempts.insert(cue.key).inserted else { return }
+        onSound?(cue.sound)
+    }
+
+    static func movementBarSound(_ timing: LaserTimingPresentation?) -> (key: String, sound: SoundCue)? {
+        guard let timing, timing.showsArrowBar else { return nil }
 
         let key = "\(timing.attemptID)-\(timing.move)"
         if timing.gameTime < timing.arrowGoTime {
-            // Two READY pulses, spaced half a second apart, followed by GO.
             let beat = timing.gameTime < timing.arrowGoTime - LaserTimingPresentation.arrowBeatInterval ? 0 : 1
-            if cuedAttempts.insert("ready-\(beat)-\(key)").inserted {
-                onSound?(.movementReady)
-            }
-        } else if (timing.move == .jump || timing.evidenceWindow.contains(timing.gameTime)),
-                  cuedAttempts.insert("go-\(key)").inserted {
-            onSound?(.movementGo)
+            return ("ready-\(beat)-\(key)", .movementReady)
         }
+        guard timing.move == .jump || timing.evidenceWindow.contains(timing.gameTime) else { return nil }
+        return ("go-\(key)", .movementGo)
     }
 
     // MARK: - Vertical lasers and boards

@@ -9,9 +9,12 @@ import SwiftUI
 /// The placement check button asks LaserInputFlow to start camera setup.
 struct LaserHeistIntroView: View {
     let flow: LaserInputFlow
+    @Environment(GameplayHighScore.self) private var highScore
+    @Environment(\.ftueStartMissionSpotlight) private var missionSpotlight
     /// DEBUG: opens the real-camera game scene preview (Edo's PR #31 route,
     /// owned by `ContentView`); `nil` hides the entry.
     var onInGameCamera: (() -> Void)? = nil
+    var onCalibrationEntrance: (Bool) -> Void = { _ in }
     @State private var screen: Screen = .home
 
     enum Screen: Equatable {
@@ -24,16 +27,24 @@ struct LaserHeistIntroView: View {
         ZStack {
             switch screen {
             case .home:
-                HomeView(bestScore: nil, onStart: {
+                HomeView(highScore: highScore.highScore, onStart: {
+                    guard flow.leanTutorial.isCompleted else { return }
+                    missionSpotlight.wrappedValue = false
                     flow.cancelLeanTutorialReplay()
                     show(.introVideo)
                 }, onReplayTutorial: {
-                    guard flow.requestLeanTutorialReplay() else { return }
+                    // Initial training enters through the same placement screen, without marking
+                    // the visit as a replay. Completion can then distinguish it from Help.
+                    if flow.leanTutorial.isCompleted {
+                        guard flow.requestLeanTutorialReplay() else { return }
+                    }
                     // The actual corridor/FTUE needs accepted setup. Help skips the story detour,
                     // not mode selection, camera binding, calibration or readiness.
                     show(.setup)
-                })
-                    .overlay(alignment: .bottom) { homeOptions }
+                }, requiresTraining: !flow.leanTutorial.isCompleted)
+                    .overlay(alignment: .bottom) {
+                        if !missionSpotlight.wrappedValue { homeOptions }
+                    }
                     .transition(.opacity)
             case .introVideo:
                 // The video has its own sound: menu music pauses for it and resumes after.
@@ -53,14 +64,7 @@ struct LaserHeistIntroView: View {
         .preferredColorScheme(.dark)
         .onAppear {
             AudioService.shared.setMusic(.menu)
-            #if DEBUG
-            // The legacy Help visual fixture opens directly on its Home entry point.
-            if ProcessInfo.processInfo.arguments.contains("-homeHelpFTUEPreview"),
-               !FTUEOnboardingPreview.isRequested { return }
-            #endif
-            let returnsToPlacement = flow.consumePlacementReturn()
-            let offersOnboarding = flow.offerLaunchOnboarding()
-            if returnsToPlacement || offersOnboarding { screen = .setup }
+            if flow.consumePlacementReturn() { screen = .setup }
         }
         .onChange(of: flow.tutorialReplayRequested) { _, pending in
             if !pending, flow.route == .selection { screen = .home }
@@ -78,13 +82,13 @@ struct LaserHeistIntroView: View {
         show(.home)
     }
 
-    private func startCalibration() {
+    private func startCalibration(showsMascot: Bool) {
         guard flow.canStartLive else { return }
         AudioService.shared.play(.uiTap)
         #if DEBUG
         // Explicit Simulator visual QA only. Reuse the existing synthetic FTUE fixture;
         // production always follows the real setup path below.
-        if FTUEOnboardingPreview.isRequested ||
+        if (FTUEOnboardingPreview.isRequested && !flow.leanTutorial.isCompleted) ||
             (ProcessInfo.processInfo.arguments.contains("-homeHelpFTUEPreview") && flow.tutorialReplayRequested) {
             if flow.tutorialReplayRequested { LeanFTUEPreviewLaunch.requestManualReplay() }
             flow.showReplay()
@@ -92,6 +96,7 @@ struct LaserHeistIntroView: View {
         }
         #endif
         // In the mode chosen on Home (TEMPORARY selector; always co-op in Release).
+        onCalibrationEntrance(showsMascot)
         Task { await flow.startSelectedSetup() }
     }
 
@@ -108,45 +113,45 @@ struct LaserHeistIntroView: View {
                     .accessibilityIdentifier("inputFlowMessage")
             }
             #if DEBUG
-            // TEMPORARY player-mode selector for testing (remove with `LaserInputFlow`'s selector
-            // section). Chosen here before starting; the setup and round keep it.
-            if flow.canSelectPlayerMode || flow.selectsSoloPractice {
-                Picker("Players", selection: Binding(get: { flow.selectsSoloPractice },
-                                                     set: { flow.selectPlayerMode(soloPractice: $0) })) {
-                    Text("2 Players · Co-op").tag(false)
-                    Text("1 Player · Solo Practice").tag(true)
+            if HomeView.showsDebugTools {
+                // TEMPORARY player-mode selector for testing (remove with `LaserInputFlow`'s selector
+                // section). Chosen here before starting; the setup and round keep it.
+                if flow.canSelectPlayerMode || flow.selectsSoloPractice {
+                    Picker("Players", selection: Binding(get: { flow.selectsSoloPractice },
+                                                         set: { flow.selectPlayerMode(soloPractice: $0) })) {
+                        Text("2 Players · Co-op").tag(false)
+                        Text("1 Player · Solo Practice").tag(true)
+                    }
+                    .pickerStyle(.segmented)
+                    .frame(maxWidth: 420)
+                    .disabled(!flow.canSelectPlayerMode)
+                    .accessibilityIdentifier("playerModeSelector")
+                    .accessibilityHint("Temporary testing option. Start begins camera setup in this mode.")
                 }
-                .pickerStyle(.segmented)
-                .frame(maxWidth: 420)
-                .disabled(!flow.canSelectPlayerMode)
-                .accessibilityIdentifier("playerModeSelector")
-                .accessibilityHint("Temporary testing option. Start begins camera setup in this mode.")
+                HStack(spacing: 24) {
+                    Button {
+                        AudioService.shared.play(.uiTap)
+                        flow.showReplay()
+                    } label: {
+                        Label("Replay demo", systemImage: "play.rectangle")
+                    }
+                    .accessibilityIdentifier("chooseReplay")
+                    .accessibilityHint("A sample round with no camera.")
+                    Button("Reset Lean tutorial") { flow.leanTutorial.resetForNextPlay() }
+                        .accessibilityIdentifier("resetLeanTutorial")
+                    Button("Camera diagnostics") { flow.showDiagnostics() }
+                        .accessibilityIdentifier("cameraDiagnostics")
+                    if let onInGameCamera {
+                        Button("Real camera · game scene preview", action: onInGameCamera)
+                            .accessibilityIdentifier("chooseInGameCamera")
+                    }
+                }
+                .buttonStyle(.plain)
+                .font(.system(size: 17, weight: .semibold, design: .rounded))
+                .foregroundStyle(LaserHeistDesign.cream.opacity(0.85))
+                .disabled(!flow.canStartLive)
             }
             #endif
-            HStack(spacing: 24) {
-                Button {
-                    AudioService.shared.play(.uiTap)
-                    flow.showReplay()
-                } label: {
-                    Label("Replay demo", systemImage: "play.rectangle")
-                }
-                .accessibilityIdentifier("chooseReplay")
-                .accessibilityHint("A sample round with no camera.")
-                #if DEBUG
-                Button("Reset Lean tutorial") { flow.leanTutorial.resetForNextPlay() }
-                    .accessibilityIdentifier("resetLeanTutorial")
-                Button("Camera diagnostics") { flow.showDiagnostics() }
-                    .accessibilityIdentifier("cameraDiagnostics")
-                if let onInGameCamera {
-                    Button("Real camera · game scene preview", action: onInGameCamera)
-                        .accessibilityIdentifier("chooseInGameCamera")
-                }
-                #endif
-            }
-            .buttonStyle(.plain)
-            .font(.system(size: 17, weight: .semibold, design: .rounded))
-            .foregroundStyle(LaserHeistDesign.cream.opacity(0.85))
-            .disabled(!flow.canStartLive)
         }
         .padding(.bottom, 28)
     }

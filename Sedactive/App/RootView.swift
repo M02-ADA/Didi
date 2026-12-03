@@ -12,20 +12,32 @@ struct ContentView: View {
   @Environment(\.scenePhase) private var scenePhase
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var homeExit: FTUEHomeExit?
+  @State private var showsStartMissionSpotlight = false
+  @State private var heldPlacementIllustration: Bool?
 
   private enum FTUEHomeExit: Equatable {
+    case celebrating(UUID)
     case covering(UUID)
     case covered(UUID)
     case revealing(UUID)
 
     var opacity: Double {
-      if case .revealing = self { return 0 }
-      return 1
+      switch self {
+      case .celebrating, .revealing: 0
+      case .covering, .covered: 1
+      }
     }
 
     var hidesOutgoingScene: Bool {
-      if case .covering = self { return false }
-      return true
+      switch self {
+      case .celebrating, .covering: false
+      case .covered, .revealing: true
+      }
+    }
+
+    var completionOpacity: Double {
+      if case .revealing = self { return 0 }
+      return 1
     }
   }
   #if DEBUG
@@ -50,6 +62,7 @@ struct ContentView: View {
       routedContent(flow:flow)
       #endif
     }
+    .environment(dependencies.highScore)
     .allowsHitTesting(homeExit == nil)
     .accessibilityHidden(homeExit != nil)
     .overlay {
@@ -58,6 +71,19 @@ struct ContentView: View {
         .opacity(homeExit?.opacity ?? 0)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
+      if let homeExit {
+        FTUETrainingCompletionView()
+          .opacity(homeExit.completionOpacity)
+          .accessibilityHidden(homeExit.completionOpacity == 0)
+          .allowsHitTesting(false)
+      }
+    }
+    .task(id: homeExit) {
+      guard case let .celebrating(generation) = homeExit else { return }
+      do { try await Task.sleep(for: .seconds(2)) }
+      catch { return }
+      guard homeExit == .celebrating(generation), !Task.isCancelled else { return }
+      coverHome(generation, flow: flow)
     }
     #if DEBUG
     // Device checks: `-startCameraSetup` opens Camera Setup at launch (same flow as the button).
@@ -70,9 +96,19 @@ struct ContentView: View {
       }
     }
     #endif
+    .onChange(of: flow.route) { _, route in
+      if route != .liveSetup { heldPlacementIllustration = nil }
+      if route != .selection, homeExit == nil { showsStartMissionSpotlight = false }
+    }
+    .onChange(of: flow.message) { _, message in
+      if message != nil { heldPlacementIllustration = nil }
+    }
     .onChange(of: scenePhase) { _, phase in
       if phase == .background {
-        if case let .covering(generation) = homeExit {
+        if case let .celebrating(generation) = homeExit {
+          homeExit = .covering(generation)
+          finishCover(generation, flow: flow)
+        } else if case let .covering(generation) = homeExit {
           // A backgrounded app cannot rely on an animation completion to release camera input.
           finishCover(generation, flow: flow)
         } else if case .revealing = homeExit {
@@ -97,11 +133,13 @@ struct ContentView: View {
         // DEBUG, Home also offers PR #31's real-camera game scene preview.
         Group {
           #if DEBUG
-          LaserHeistIntroView(flow: flow, onInGameCamera: { showingGameCamera = true })
+          LaserHeistIntroView(flow: flow, onInGameCamera: { showingGameCamera = true },
+                             onCalibrationEntrance: holdPlacementInstructions)
           #else
-          LaserHeistIntroView(flow: flow)
+          LaserHeistIntroView(flow: flow, onCalibrationEntrance: holdPlacementInstructions)
           #endif
         }
+        .environment(\.ftueStartMissionSpotlight, $showsStartMissionSpotlight)
         .task { revealHome() }
       case .replay:
         replayView(flow: flow)
@@ -124,30 +162,37 @@ struct ContentView: View {
         // Automatic setup mounts the game scene from the start (hidden behind the camera screen),
         // so its first load does not stall tracking right after calibration (iPad, 11 November).
         ZStack {
-          let recoveringExploration = (flow.leanTutorial.isPractising || flow.leanTutorial.collection != nil)
-            && flow.session.map { Self.showsLeanSetupRecovery(tutorial: flow.leanTutorial, session: $0) } == true
-          let recoveringTutorialBonus = flow.leanTutorial.stage == .diamondTimeDemo && flow.session.map {
-            $0.tutorialDiamondTimeInputs(generation: $0.inputConfiguration.sessionGeneration) == nil
-          } == true
-          let recovering = recoveringExploration || recoveringTutorialBonus
-          let stageShown = Self.showsSetupStage(flow.session)
-            && (!flow.leanTutorial.isActive || recovering)
+          let tutorialWarning = flow.session.flatMap {
+            LaserTrackingWarning(tutorial: flow.leanTutorial, session: $0)
+          }
+          let stageShown = Self.showsSetupStage(flow.session) && !flow.leanTutorial.isActive
             && !(flow.leanTutorial.stage == .completed && (flow.session?.preRoundTutorialPending == true || flow.session?.canStartLiveRound == true))
           if let session = flow.session, session.hasLiveRoundPlan || session.automaticSetup {
             PlayView(avatarSource: { try VisionK03MailboxPump(bridge: dependencies.visionPoseBridge, mailbox: $0) },
                      onExit: { Task { await flow.closeLiveSetup() } }, liveSession: session,
                      onLiveRetry: { Task { await flow.retryLiveSetup() } }, leanTutorial: flow.leanTutorial,
-                     onTutorialDiamondTimeFinished: { beginHomeExit($0, flow: flow) })
+                     onTutorialDiamondTimeFinished: { beginHomeExit($0, firstTraining: $1, flow: flow) })
               .blur(radius: (flow.leanTutorial.stage == .introduction || flow.leanTutorial.stage == .jumpDuckIntroduction) && !flow.leanTutorial.isSuspended ? 5 : 0)
+              .onChange(of: session.summary, initial: true) { _, summary in
+                guard let summary, flow.route == .liveSetup, flow.session === session,
+                      summary.sessionGeneration == session.inputConfiguration.sessionGeneration,
+                      !session.isReplay, !session.preRoundTutorialPending, !flow.leanTutorial.isActive else { return }
+                #if DEBUG
+                guard session.debugSkips.isEmpty, session.debugGateSkips.isEmpty else { return }
+                #endif
+                dependencies.highScore.record(summary, isNormalGameplay: true)
+              }
               .id(ObjectIdentifier(session)) // a new session (Retry) gets a fresh scene
-              .allowsHitTesting(!stageShown)
-              .accessibilityHidden(stageShown)
+              .allowsHitTesting(!stageShown && tutorialWarning == nil)
+              .accessibilityHidden(stageShown || tutorialWarning != nil)
           }
           // The setup stage, with its camera preview, stays MOUNTED for the whole visit and is only
           // hidden over the game: attaching or detaching the preview layer reconfigures the running
           // capture session and stalls frames 220–500 ms (iPad, 11 November 2026), which aborted
           // every countdown and, repeated, lost the player and restarted setup.
-          liveSetupStage(flow, preview: cameraPreview, recovering: recovering)
+          liveSetupStage(flow, preview: cameraPreview)
+            .allowsHitTesting(heldPlacementIllustration == nil)
+            .accessibilityHidden(heldPlacementIllustration != nil)
             .opacity(stageShown ? 1 : 0)
             .allowsHitTesting(stageShown)
             .accessibilityHidden(!stageShown)
@@ -160,11 +205,23 @@ struct ContentView: View {
              let remaining = session.liveReadiness?.countdownRemaining {
             RoundCountdownOverlay(value: Int(remaining.rounded(.up)))
           }
-          if !stageShown, flow.leanTutorial.isActive, !flow.leanTutorial.isSuspended {
+          if let tutorialWarning {
+            LaserTrackingWarningScreen(warning: tutorialWarning, busy: flow.isStarting || flow.isClosing,
+              recalibrate: { Task { await flow.retryLiveSetup() } },
+              leave: { Task { await flow.closeLiveSetup() } })
+          } else if !stageShown, flow.leanTutorial.isActive, !flow.leanTutorial.isSuspended {
             LeanTutorialOverlay(tutorial: flow.leanTutorial, solo: flow.isSolo)
           }
+          if stageShown, flow.message == nil, let heldPlacementIllustration {
+            SetupInstructionView(onBack: {
+              Task { await flow.closeLiveSetup(returnToPlacement: true) }
+            }, heldIllustration: heldPlacementIllustration, onNext: { _ in })
+              .transition(.opacity)
+              .zIndex(1)
+          }
           #if DEBUG
-          if !stageShown, let session = flow.session, session.hasLiveRoundPlan, session.state != nil, session.summary == nil {
+          if DebugRoundControls.gameplayToolsRequested, !stageShown, let session = flow.session,
+             session.hasLiveRoundPlan, session.state != nil, session.summary == nil {
             DebugRoundControls(session: session)
           }
           #endif
@@ -174,7 +231,7 @@ struct ContentView: View {
         }
   }
 
-  private func beginHomeExit(_ generation: UUID, flow: LaserInputFlow) {
+  private func beginHomeExit(_ generation: UUID, firstTraining: Bool, flow: LaserInputFlow) {
     guard homeExit == nil, !flow.isClosing else { return }
     if flow.route == .liveSetup {
       guard flow.session?.inputConfiguration.sessionGeneration == generation,
@@ -183,6 +240,11 @@ struct ContentView: View {
       guard flow.route == .replay else { return }
     }
 
+    showsStartMissionSpotlight = firstTraining
+    homeExit = .celebrating(generation)
+  }
+
+  private func coverHome(_ generation: UUID, flow: LaserInputFlow) {
     if reduceMotion {
       homeExit = .covering(generation)
       finishCover(generation, flow: flow)
@@ -199,6 +261,7 @@ struct ContentView: View {
     guard homeExit == .covering(generation) else { return }
     if flow.route == .liveSetup,
        flow.session?.inputConfiguration.sessionGeneration != generation {
+      showsStartMissionSpotlight = false
       homeExit = nil
       return
     }
@@ -210,6 +273,7 @@ struct ContentView: View {
         await flow.closeCompletedLeanTutorial(generation: generation)
         // A replacement session owns its own route. Do not leave it hidden.
         if homeExit == .covered(generation), flow.route == .liveSetup, !flow.isClosing {
+          showsStartMissionSpotlight = false
           homeExit = nil
         }
       }
@@ -218,6 +282,7 @@ struct ContentView: View {
     case .selection:
       revealHome()
     case .diagnostics:
+      showsStartMissionSpotlight = false
       homeExit = nil
     }
   }
@@ -227,24 +292,12 @@ struct ContentView: View {
     if reduceMotion || scenePhase != .active {
       homeExit = nil
     } else {
-      withAnimation(.easeInOut(duration: 0.22), completionCriteria: .removed) {
+      withAnimation(.easeInOut(duration: showsStartMissionSpotlight ? 0.5 : 0.22), completionCriteria: .removed) {
         homeExit = .revealing(generation)
       } completion: {
         if homeExit == .revealing(generation) { homeExit = nil }
       }
     }
-  }
-  /// A practice tick may be held during a binding flicker which the existing readiness
-  /// policy still admits. Holding practice is not itself a request to return to setup.
-  /// Once readiness really blocks, retain the original recovery presentation.
-  static func showsLeanSetupRecovery(tutorial: LeanTutorial, session: GameSessionCoordinator) -> Bool {
-    guard tutorial.stage == .freeLean else { return !tutorial.canExploreLean(in: session) }
-    guard let input = session.inputContext, input.isActive,
-          input.sessionGeneration == tutorial.generation,
-          tutorial.roster == session.inputConfiguration.roster,
-          tutorial.roster.allSatisfy({ input.calibrationRevisions[$0] != nil }),
-          session.inputStatus == .running, session.preRoundTutorialPending else { return true }
-    return !tutorial.canExploreLean(in: session) && !session.canStartLiveRound
   }
   /// Whether the camera setup stage is in front: always until a live round's game scene is
   /// mounted, then except while counting down, playing or showing results.
@@ -254,13 +307,24 @@ struct ContentView: View {
     if session.state != nil && session.summary == nil { return false }
     return session.phase != .countdown && session.phase != .running && session.summary == nil
   }
+  private func holdPlacementInstructions(_ showsMascot: Bool) {
+    if cameraPreview != nil { heldPlacementIllustration = showsMascot }
+  }
+
+  private func revealCalibrationPreview() {
+    guard heldPlacementIllustration != nil else { return }
+    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.275)) {
+      heldPlacementIllustration = nil
+    }
+  }
+
   /// The live camera image for the setup stage: the pipeline's one retained
   /// session, display only. Nil in the Simulator (no camera).
   private var cameraPreview: AnyView? {
     #if targetEnvironment(simulator)
     nil
     #else
-    dependencies.camera.previewSession.map { AnyView(CalibrationCameraPreview(session: $0)) }
+    dependencies.camera.previewSession.map { AnyView(CalibrationCameraPreview(session: $0, onPreviewReady: revealCalibrationPreview)) }
     #endif
   }
   @ViewBuilder private func replayView(flow: LaserInputFlow) -> some View {
@@ -276,7 +340,7 @@ struct ContentView: View {
     } else {
       PlayView(onExit: { flow.leaveReplay() },
                onTutorialDiamondTimeFinished: FTUEOnboardingPreview.isRequested
-                 ? { beginHomeExit($0, flow: flow) } : nil)
+                 ? { beginHomeExit($0, firstTraining: $1, flow: flow) } : nil)
     }
     #else
     PlayView(onExit: { flow.leaveReplay() })
@@ -287,33 +351,22 @@ struct ContentView: View {
 
 /// Jevon's setup controls on the Sketch "stand here" stage (Kevin's presentation).
 @MainActor
-private func liveSetupStage(_ flow: LaserInputFlow, preview: AnyView?, recovering: Bool) -> some View {
+private func liveSetupStage(_ flow: LaserInputFlow, preview: AnyView?) -> some View {
   CalibrationStageView(cameraPreview: preview,
     cameraAspect: AppDependencies.shared.camera.negotiated.map {
       CGFloat($0.outputWidth) / CGFloat(max(1, $0.outputHeight)) } ?? 16 / 9,
-    playerStatus: flow.session.map { session in
-      guard recovering else { return session.presence.players }
-      let input = LaserTrackingWarning.Input(session: session)
-      return Dictionary(uniqueKeysWithValues: session.inputConfiguration.roster.map { player in
-        if let status = session.presence.players[player], case .calibrating = status {
-          return (player, status)
-        }
-        let ready = input.hasPacket && !input.identityLost && !input.awaitsIdentityRecovery
-        let status: LaserSetupPlayerStatus = ready && input.attention[player] == nil ? .linked : .searching
-        return (player, status)
-      })
-    } ?? [:],
+    playerStatus: flow.session?.presence.players ?? [:],
     solo: flow.session?.isSoloPractice == true,
     showsCameraUnavailableLabel: false,
     onBack: { Task { await flow.closeLiveSetup(returnToPlacement: true) } }) {
-    PlayerSetupView(flow: flow, isOverlay: true, isRecovering: recovering)
+    PlayerSetupView(flow: flow, isOverlay: true)
   }
   #if DEBUG
   // DEBUG only, for testing without an iPad: ends camera setup (nothing is
   // calibrated or marked ready) and opens the seeded synthetic replay through
   // the same flow. Never compiled into Release.
   .overlay(alignment: .bottomLeading) {
-    if !recovering, ProcessInfo.processInfo.arguments.contains("-enableCalibrationReplaySkip") {
+    if ProcessInfo.processInfo.arguments.contains("-enableCalibrationReplaySkip") {
       Button("DEBUG · Skip camera & play synthetic replay") {
         Task {
           await flow.closeLiveSetup()

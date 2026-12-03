@@ -79,6 +79,16 @@ final class LaserHitZap {
             return spark
         }
         for part in [glow] + arcs + [ring, flash] + sparks { root.addChild(part) }
+        // Drawn right after the mascots, in their sort group (`RobotAvatarLayer.mascotSortGroup`):
+        // the strike's pieces lie in front of the body and must blend over it. Outside the group,
+        // RealityKit's order between the group and these quads is not fixed: once a gate's door and
+        // consoles were in the scene (from the first gate on), the mascots drew after them, so each
+        // quad's depth cut a square out of the translucent body (iPad, 25 November 2026). Order
+        // follows depth: the current, the ring, the burst, the sparks. The glow behind the body
+        // stays outside the group.
+        for (index, part) in (arcs + [ring, flash] + sparks).enumerated() {
+            part.components.set(ModelSortGroupComponent(group: RobotAvatarLayer.mascotSortGroup, order: Int32(index + 1)))
+        }
     }
 
     /// The emission the struck mascot's own surface shows: hot white for the impact frame,
@@ -359,19 +369,22 @@ final class LaserHitZap {
             return t * t * (3 - 2 * t)
         }
 
-        private static func material(_ image: CGImage?) -> UnlitMaterial {
+        static func material(_ image: CGImage?) -> UnlitMaterial {
             var material = UnlitMaterial(applyPostProcessToneMap: false)
             if let image, let texture = try? TextureResource(image: image, options: .init(semantic: .color)) {
                 material.color = .init(tint: .white, texture: .init(texture))
             }
             material.blending = .transparent(opacity: 1.0)
             material.faceCulling = .none
+            // Light, not a surface: it never writes depth. In the mascots' depth pre-pass group a
+            // quad that did would hide the body behind its whole square, transparent texels included.
+            material.writesDepth = false
             return material
         }
 
         /// A small premultiplied texture from `shade(x, y)`: x across the image and y up it,
         /// each from −1 to 1 (so a quad's centre is (0, 0)).
-        private static func shaded(_ height: Int, width: Int? = nil,
+        static func shaded(_ height: Int, width: Int? = nil,
                                    _ shade: (Float, Float) -> (LaserGateArt.RGB, Float)) -> CGImage? {
             let w = width ?? height, h = height
             var pixels = [UInt8](repeating: 0, count: w * h * 4)

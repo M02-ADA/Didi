@@ -53,25 +53,55 @@ extension Color {
 struct SketchArtboard<Background: View, Content: View>: View {
     /// The artboard's night blue under the background; off for overlays.
     var opaque = true
-    @ViewBuilder var background: () -> Background
-    @ViewBuilder var content: (_ k: CGFloat) -> Content
+    private let background: () -> Background
+    private let content: (_ k: CGFloat, _ viewport: CGRect) -> Content
+
+    init(opaque: Bool = true, @ViewBuilder background: @escaping () -> Background,
+         @ViewBuilder content: @escaping (_ k: CGFloat) -> Content) {
+        self.init(opaque: opaque, background: background) { k, _ in content(k) }
+    }
+
+    init(opaque: Bool = true, @ViewBuilder background: @escaping () -> Background,
+         @ViewBuilder content: @escaping (_ k: CGFloat, _ viewport: CGRect) -> Content) {
+        self.opaque = opaque
+        self.background = background
+        self.content = content
+    }
 
     var body: some View {
         GeometryReader { proxy in
-            let k = min(proxy.size.width / LaserHeistDesign.artboard.width,
-                        proxy.size.height / LaserHeistDesign.artboard.height)
+            let design = LaserHeistDesign.artboard
+            let k = min(proxy.size.width / design.width, proxy.size.height / design.height)
+            let artboard = CGSize(width: design.width * k, height: design.height * k)
+            // The viewport's position in the centred artboard's coordinate space.
+            let viewport = CGRect(x: (artboard.width - proxy.size.width) / 2,
+                                  y: (artboard.height - proxy.size.height) / 2,
+                                  width: proxy.size.width, height: proxy.size.height)
             ZStack {
                 if opaque { LaserHeistDesign.night }
                 background()
-                ZStack(alignment: .topLeading) {
-                    Color.clear
-                    content(k)
-                }
-                .frame(width: LaserHeistDesign.artboard.width * k, height: LaserHeistDesign.artboard.height * k)
+                Color.clear
+                    .frame(width: artboard.width, height: artboard.height)
+                    .overlay(alignment: .topLeading) {
+                        ZStack(alignment: .topLeading) {
+                            content(k, viewport)
+                        }
+                    }
             }
             .frame(width: proxy.size.width, height: proxy.size.height)
+            .clipped()
         }
         .ignoresSafeArea()
+    }
+}
+
+/// The vault surround is decorative. Fill the viewport with the whole frame
+/// so its corners and overhead light stay visible on both wide and 4:3 iPads.
+struct VaultFrameBackdrop: View {
+    var body: some View {
+        Image("LaserHeistUI/home-frame")
+            .resizable()
+            .sketchBackdrop()
     }
 }
 

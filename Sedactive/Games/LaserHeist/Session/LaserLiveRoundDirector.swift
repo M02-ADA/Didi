@@ -253,14 +253,26 @@ nonisolated struct LaserLiveRoundDirector: Sendable {
         // Show gems about 22 metres away at the default corridor speed
         // (3.7 s to entry plus half of the one-second pickup window).
         for spawn in try planner.normalMinute(minute, from: time, until: boundary, visualLead: 3.7) {
-            planned.append((spawn.spawnedAt, .normalDiamond(spawn, boundary: boundary)))
+            let corridorDiamond = roster.count == 1 ? spawn : try LaserDiamondSpawn(
+                id: spawn.id, position: spawn.position, eligiblePlayers: Set(roster),
+                spawnedAt: spawn.spawnedAt, entry: spawn.entry, exit: spawn.exit,
+                placementPlayer: spawn.eligiblePlayers.first)
+            planned.append((spawn.spawnedAt, .normalDiamond(corridorDiamond, boundary: boundary)))
         }
         let diamonds = planned.compactMap { item -> LaserDiamondSpawn? in
             if case .normalDiamond(let spawn, _) = item.1 { return spawn }
             return nil
         }
         for heart in try heartPlanner.normalHearts(minute: minute, from: time, until: boundary, avoiding: diamonds) {
-            planned.append((heart.spawnedAt, .heart(heart, boundary: boundary)))
+            // A heart restores the TEAM's health, so in co-op either avatar may collect it, as with
+            // corridor diamonds (1 December 2026): it keeps its lane for placement only. Per-lane
+            // eligibility ignored the partner's real contact with a heart placed between the two
+            // mascots (some lie on the centre line, reachable by the partner after a 10 cm lean).
+            let shared = roster.count == 1 ? heart : try LaserDiamondSpawn(
+                id: heart.id, position: heart.position, eligiblePlayers: Set(roster),
+                spawnedAt: heart.spawnedAt, entry: heart.entry, exit: heart.exit,
+                placementPlayer: heart.eligiblePlayers.first)
+            planned.append((shared.spawnedAt, .heart(shared, boundary: boundary)))
         }
         pending = planned.enumerated().sorted {
             $0.element.0 == $1.element.0 ? $0.offset < $1.offset : $0.element.0 < $1.element.0
@@ -355,7 +367,7 @@ nonisolated struct LaserLiveRoundDirector: Sendable {
                 case .normalDiamond(let spawn, let boundary), .heart(let spawn, let boundary):
                     let next = try LaserDiamondSpawn(id: spawn.id, position: spawn.position,
                         eligiblePlayers: spawn.eligiblePlayers, spawnedAt: spawn.spawnedAt + delta,
-                        entry: spawn.entry + delta, exit: spawn.exit + delta)
+                        entry: spawn.entry + delta, exit: spawn.exit + delta, placementPlayer: spawn.placementPlayer)
                     if case .heart = item.action { moved.append((item.time + delta, .heart(next, boundary: boundary + delta))) }
                     else { moved.append((item.time + delta, .normalDiamond(next, boundary: boundary + delta))) }
                 case .openVault:

@@ -25,11 +25,15 @@ final class LaserReplayPresentation {
     private var frameClock = ReplayFrameClock()
     private var busy = false
     private var playedFinalVaultTurn = false
+    private var missionMusicDeferred = false
     private var presenter: GameplayScenePresenter?
     private var liveAttachment: LaserLiveFrameAttachment?
     private var heartArt: HeartArt?
     private var heartLoad: Task<Void, Never>?
     private var shownHeart: HeartCollectible?
+    /// The shown heart's contact sphere at the previous frame, so contact sweeps the heart's travel
+    /// between frames (as normal diamonds do) instead of sampling one point per frame.
+    private var heartContactSample: (id: UUID, center: SIMD3<Float>, time: Double)?
     let pawBoardDiamonds = PawBoardDiamondPresentation()
     #if DEBUG
     private var dropoutProbe = LiveEvidenceDropoutProbe()
@@ -149,7 +153,8 @@ final class LaserReplayPresentation {
         presenter?.onTeamCallout = { [weak self] callout, cueShown in self?.teamCallouts?.show(callout.kind, compact: cueShown) }
         presenter?.onCueShownChanged = { [weak self] shown in self?.teamCallouts?.cueShownChanged(shown) }
         AudioService.shared.preloadEffects()
-        AudioService.shared.setMusic(.mission)
+        missionMusicDeferred = session.preRoundTutorialPending
+        if !missionMusicDeferred { AudioService.shared.setMusic(.mission) }
         if session.isCompleteReplay || session.hasWristDiamondPlan {
             // Existing K06 source hook. Domain decides presence/collection; this adapter only maps display values.
             let layout = session.inputConfiguration.playerPlaneLayout
@@ -307,7 +312,9 @@ final class LaserReplayPresentation {
             }
             return
         }
-        guard let player = PlayerID.allCases.first(where: { spawn.eligiblePlayers.contains($0) }), let heartArt else { return }
+        // Drawn in its own lane, whoever may collect it (a co-op heart is shared, like a corridor diamond).
+        guard let player = spawn.placementPlayer ?? PlayerID.allCases.first(where: { spawn.eligiblePlayers.contains($0) }),
+              let heartArt else { return }
         if shownHeart?.target != spawn.id {
             shownHeart?.retire()
             let heart = heartArt.makeHeart(generation: state.sessionGeneration, target: spawn.id)
@@ -321,13 +328,18 @@ final class LaserReplayPresentation {
         position.x += display.offsetX * scene.mapping.metersPerGameUnit
         position.z -= scene.layout.travelSpeed * Float((spawn.entry + spawn.exit) / 2 - time)
         heart.root.position = position
+        let sphere = heart.bodyContactSphere
+        let previous = heartContactSample.flatMap { $0.id == spawn.id ? (center: $0.center, time: $0.time) : nil }
+        heartContactSample = (spawn.id, sphere.center, time)
         guard session.phase == .running, time >= spawn.entry,
               let snapshot = session.latestSnapshot, let avatars = scene.robotAvatars else { return }
-        let sphere = heart.bodyContactSphere
         guard sphere.radius > 0 else { return }
+        // The heart's travel since the last frame (5.2 m/s: 9 cm a frame at 60 fps, more in a long
+        // frame), clipped to its pickup window: a glancing touch between two samples still counts.
+        let path = AvatarDiamondContactCapsule.sweep(from: previous, to: sphere, at: time, entry: spawn.entry)
         let contacts = spawn.eligiblePlayers.filter { id in
             snapshot.players[id]?.trackingStatus == .reliable && avatars.diamondContactBody(id).contains {
-                $0.overlaps(center: sphere.center, radius: sphere.radius)
+                $0.overlaps(path)
             }
         }
         if !contacts.isEmpty { session.collectAvatarHeart(id: spawn.id, players: contacts, frameHost: frameHost) }
@@ -348,9 +360,9 @@ final class LaserReplayPresentation {
         var contacts: [UUID: Set<PlayerID>] = [:]
         for target in active {
             let id = target.spawn.id
-            guard let sphere = presenter.normalDiamonds.bodyContactSphere(id: id), sphere.radius > 0 else { continue }
+            guard let path = presenter.normalDiamonds.bodyContactPath(id: id) else { continue }
             for player in target.spawn.eligiblePlayers where bodies[player]?.contains(where: {
-                $0.overlaps(center: sphere.center, radius: sphere.radius)
+                $0.overlaps(path)
             }) == true {
                 contacts[id, default: []].insert(player)
             }
@@ -440,8 +452,12 @@ final class LaserReplayPresentation {
     func renderTutorialDiamondTime(_ round: FTUEDiamondTimeSession, on content: RealityViewCameraContent,
                                    scene: LaserScene, running: Bool) {
         if presenter == nil {
+            guard running else { return }
+            playedFinalVaultTurn = false
+            AudioService.shared.preloadEffects()
+            AudioService.shared.setMusic(nil, fade: 0)
             presenter = GameplayScenePresenter(scene: scene, configuration: round.inputs.configuration,
-                                               encounters: [], showsDebugMarkers: false)
+                                               encounters: [], usesDoorwayAlphaCutout: true)
             presenter?.onSound = { AudioService.shared.play($0) }
         }
         let state = round.state(health: nil)
@@ -451,13 +467,25 @@ final class LaserReplayPresentation {
                                 at: state.gameTime)
         presenter?.apply(state: state, events: round.events, snapshot: nil,
                          finalVault: round.entry, showsPawBoard: round.showsPawBoard)
+        if running { soundFinalVaultTurn(round.entry) }
         applyPawShake(showsPaws: round.showsPawBoard, running: running, at: state.gameTime)
         renderPawBoard(on: content, scene: scene, state: round.showsPawBoard ? state : nil,
                        diamonds: round.game.diamonds)
     }
 
+    private func soundFinalVaultTurn(_ entry: LaserFinalVaultEntry) {
+        guard !playedFinalVaultTurn,
+              entry.elapsed >= FinalVaultDoorMotion.start, entry.elapsed < FinalVaultDoorMotion.end else { return }
+        playedFinalVaultTurn = true
+        AudioService.shared.play(.finalVaultTurn)
+    }
+
     private func render(scene: LaserScene, session: GameSessionCoordinator) {
         guard let state = session.state else { return }
+        if missionMusicDeferred, !session.preRoundTutorialPending {
+            missionMusicDeferred = false
+            AudioService.shared.setMusic(.mission)
+        }
         PerfSpans.measure("pickupFeedback") {
             updatePawPickupFeedback(showsPaws: session.showsDiamondTimePaws, running: session.phase == .running,
                                     count: session.diamondsCollected, diamonds: session.diamondStates,
@@ -470,13 +498,11 @@ final class LaserReplayPresentation {
                              upcomingVaultIn: session.isCompleteReplay
                                 ? Self.upcomingVaultIn(state: state, activityDuration: session.activityDuration)
                                 : session.liveVaultIn,
-                             finalVault: session.finalVaultEntry, showsPawBoard: session.showsDiamondTimePaws)
+                             finalVault: session.finalVaultEntry, showsPawBoard: session.showsDiamondTimePaws,
+                             usesLiveFinalGatePassage: !session.isReplay)
         }
-        if !playedFinalVaultTurn, session.phase == .running, state.phase == .diamondTime,
-           let entry = session.finalVaultEntry,
-           entry.elapsed >= FinalVaultDoorMotion.start, entry.elapsed < FinalVaultDoorMotion.end {
-            playedFinalVaultTurn = true
-            AudioService.shared.play(.finalVaultTurn)
+        if session.phase == .running, state.phase == .diamondTime, let entry = session.finalVaultEntry {
+            soundFinalVaultTurn(entry)
         }
         PerfSpans.measure("dtMusic") {
             AudioService.shared.startDiamondTimeMusicIfReady(
@@ -526,7 +552,8 @@ final class LaserReplayPresentation {
         let display = display ?? diamondDisplay(scene: nil, layout: layout)
         return states.values.compactMap { state -> NormalDiamond? in
             guard case .passage = state.lifetime,
-                  let lane = PlayerID.allCases.first(where: { state.spawn.eligiblePlayers.contains($0) }) else { return nil }
+                  let lane = state.spawn.placementPlayer
+                    ?? PlayerID.allCases.first(where: { state.spawn.eligiblePlayers.contains($0) }) else { return nil }
             let outcome: NormalDiamond.Outcome = switch state.outcome {
             case nil: .pending
             case .collected, .collectedByBody: .collected

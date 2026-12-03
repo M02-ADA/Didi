@@ -212,9 +212,11 @@ import Testing
             while let due = try director.nextDue(through: time, game: game) {
                 try game.advance(to: max(game.gameTime, due.time))
                 switch due.action {
-                    case .heart: break
+                case .heart(let spawn, _):
+                    #expect(spawn.eligiblePlayers == [.player1] && spawn.placementPlayer == nil, "Solo hearts stay P1's")
                 case .register(let encounter): try game.register(encounter); registered += 1
                 case .normalDiamond(let spawn, let boundary):
+                    #expect(spawn.eligiblePlayers == [.player1] && spawn.placementPlayer == nil)
                     try game.spawnNormalDiamonds([spawn], beforeVaultAt: boundary); diamonds.append(spawn)
                 case .openVault(let id, let zones):
                     #expect(zones.count == 1 && zones.allSatisfy { $0.playerID == .player1 }, "P1's one button only")

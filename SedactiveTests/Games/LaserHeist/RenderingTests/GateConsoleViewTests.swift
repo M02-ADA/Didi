@@ -184,6 +184,9 @@ struct GateConsoleViewTests {
         #expect(view.lightLevel == GateConsoleView.lightIntensity && view.glowColor() == P.success)
         view.reset(ready: true, reduceMotion: true)
         #expect(red(), "a new gate: red again")
+        let redCap = try #require(view.root.findEntity(named: "Cap"))
+        let greenCap = try #require(view.root.findEntity(named: "vault.console.cap.green"))
+        #expect(redCap.isEnabled && !greenCap.isEnabled, "the actual green mesh is hidden on reset")
         view.setUnavailable()
         #expect(view.haloOpacity == 0 && !view.capIsGreen, "timed out: dark")
         // Animated: the press never turns it green, however long it is held closed.
@@ -193,6 +196,7 @@ struct GateConsoleViewTests {
         #expect(red() && view.glowColor() == P.accent, "the press's flash settles back to red")
         view.open(reduceMotion: false)
         #expect(view.capIsGreen && view.haloColor == P.haloGreen && view.lightLevel > GateConsoleView.lightIntensity, "green at once when open")
+        #expect(!redCap.isEnabled && greenCap.isEnabled, "the actual green mesh shows only on unlock")
         for _ in 0..<60 where view.glowColor() != P.success || view.lightLevel != GateConsoleView.lightIntensity {
             try await Task.sleep(for: .milliseconds(25))
         }
@@ -697,5 +701,87 @@ struct GateConsoleViewTests {
             #expect(presenter.travelDistance == atGate && scene.vaultDoorState == .open, "gate \(gate): opened, the team waits")
         }
         layer.remove()
+    }
+}
+
+extension GateConsoleViewTests {
+    /// GREEN ONLY FOR AN OPEN GATE, AT EVERY GATE (1 December 2026, revision: "after the first gate,
+    /// some later gate buttons look green"). The live sequence, frame by frame at 30 fps: each
+    /// minute's activity with the session's time left (`liveVaultIn`) bringing the next door in while
+    /// the previous, opened gate is still the game's vault; the gate begins; one player presses, then
+    /// the other (co-op) or P1 alone (Solo); the game unlocks it; the door opens and the team passes.
+    /// Three gates, with the real button model, with and without Reduce Motion, and with a DEBUG
+    /// "Skip to Next Gate" (the time left drops 56 s → 5 s in one frame). On every frame, a shown
+    /// button is green (its flag, its green cap mesh and its lights) only while its own gate is open
+    /// and its own door is shown; every gate starts red; a single press stays red.
+    @Test(arguments: [(false, false, false), (true, false, false), (false, true, false), (false, false, true), (true, true, true)])
+    func everyGateStartsRedAndTurnsGreenOnlyWhenItOpens(reduceMotion: Bool, solo: Bool, skips: Bool) async throws {
+        _ = await GateConsoleView.sharedTemplate()
+        let scene = LaserScene()
+        Self.installTwoPanelDoor(on: scene)
+        let configuration = try LaserRoundConfiguration(evidenceTiming: .init(windowBefore: 0.125, windowAfter: 0.125, deliveryAllowance: 0.125),
+                                                        clearanceMargin: 0.005, diamondPoints: 25)
+        let vault = VaultPresentation(scene: scene, configuration: configuration)
+        let roster: [PlayerID] = solo ? [.player1] : [.player1, .player2]
+        vault.reducesMotion = { reduceMotion }
+        vault.visiblePlayers = Set(roster)
+        vault.liveConsoles = { Self.console($0) }
+        typealias P = GateConsoleView.Palette
+        let generation = UUID()
+        var travel: Float = 0, t = 0.0
+        var wrong: [String] = []
+        func state(_ phase: LaserRoundPhase, _ v: LaserVaultState?) -> LaserGameState {
+            LaserGameState(sessionGeneration: generation, phase: phase, gameTime: t, activityProgress: 0, teamHealth: 5,
+                           teamScore: 0, encounters: [], missionProgress: 0, vault: v)
+        }
+        func looksGreen(_ v: GateConsoleView) -> Bool {
+            v.capIsGreen || v.root.findEntity(named: "vault.console.cap.green")?.isEnabled == true
+                || v.haloColor == P.haloGreen || v.lightLevel > 0 || v.glowColor() == P.success
+        }
+        func frame(_ s: LaserGameState, lead: Double?, _ label: String) {
+            vault.update(state: s, travelDistance: travel, upcomingVaultIn: lead)
+            let open = s.vault?.opened == true
+            for (player, view) in vault.consoleViews where view.root.isEnabledInHierarchy && looksGreen(view) {
+                if !open || vault.approaching {
+                    wrong.append(String(format: "%@ t %.2f %@", label, t, player.rawValue))
+                }
+            }
+        }
+        var previous: LaserVaultState?
+        for index in 0..<3 {
+            let gate = UUID(), boundary = t + 60
+            var skipped = false
+            while t < boundary - 1e-9 {
+                t += 1.0 / 30
+                if skips, !skipped, boundary - t < 56 { t = boundary - 5; skipped = true }
+                travel += 5.2 / 30
+                frame(state(.activity, previous), lead: max(0, boundary - t), "activity before gate \(index + 1)")
+            }
+            let deadline = t + 10
+            func vaultState(_ buttons: [PlayerID: Set<LaserVaultButton>], opened: Bool = false) -> LaserVaultState {
+                LaserVaultState(id: gate, deadline: deadline, buttons: buttons, opened: opened)
+            }
+            frame(state(.vault, vaultState([:])), lead: nil, "gate \(index + 1) begins")
+            let views = roster.compactMap { vault.consoleViews[$0] }
+            #expect(views.count == roster.count && views.allSatisfy { $0.state == .available && !looksGreen($0) },
+                    "gate \(index + 1) starts red")
+            for _ in 0..<20 { t += 1.0 / 30; frame(state(.vault, vaultState([:])), lead: nil, "gate \(index + 1) waiting") }
+            let first: [PlayerID: Set<LaserVaultButton>] = [roster[0]: [.activate]]
+            if !solo {
+                for _ in 0..<20 { t += 1.0 / 30; frame(state(.vault, vaultState(first)), lead: nil, "gate \(index + 1) one press") }
+                #expect(views[0].state == .completed && !looksGreen(views[0]) && !looksGreen(views[1]),
+                        "gate \(index + 1): one press, still locked, red")
+            }
+            let all = Dictionary(uniqueKeysWithValues: roster.map { ($0, Set(LaserVaultButton.allCases)) })
+            t += 1.0 / 30
+            frame(state(.vault, vaultState(all, opened: true)), lead: nil, "gate \(index + 1) unlocks")
+            #expect(views.allSatisfy { $0.state == .opened && $0.capIsGreen }, "gate \(index + 1) unlocked: green")
+            for _ in 0..<45 { t += 1.0 / 30; frame(state(.vault, vaultState(all, opened: true)), lead: nil, "gate \(index + 1) opening") }
+            previous = vaultState(all, opened: true)
+        }
+        #expect(wrong.isEmpty, "green while its gate was closed or the next door approached: \(wrong.prefix(6))")
+        // Play Again: a new round's presentation state starts red.
+        vault.reset()
+        #expect(vault.consoleViews.values.allSatisfy { !looksGreen($0) }, "a new round: red")
     }
 }
