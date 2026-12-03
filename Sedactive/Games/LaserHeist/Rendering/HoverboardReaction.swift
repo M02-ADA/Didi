@@ -868,12 +868,63 @@ final class HoverboardReactionFX {
         return try? TextureResource(image: image, withName: "hoverboard.energyField", options: .init(semantic: .color))
     }()
 
+    /// An unlit field segment (and the resting ring): invisible, and it writes no depth either, so
+    /// an unlit stretch of the curtain can never cut the rider's legs.
     private static let hiddenField: UnlitMaterial = {
         var material = UnlitMaterial(applyPostProcessToneMap: false)
         material.color = .init(tint: .clear)
         material.blending = .transparent(opacity: 0.0)
+        material.writesDepth = false
         return material
     }()
+
+    /// PERFECT's field light (1 December 2026, iPad review: the old field read as a flat gold band
+    /// with a hard top across the legs). Emitted light, not a curtain: brightest on the rim and
+    /// dissipating upward (`fieldLight`), warm white at the base cooling to amber as it rises, and
+    /// lower and dimmer toward the board's ends (u, `fieldEnd`), where the camera sees the curtain
+    /// edge-on and its layers stacked into hard vertical sides: the glow's outline is an arch, not
+    /// a box. Straight alpha, as `fieldTexture`.
+    private static let clearFieldTexture: TextureResource? = {
+        let width = 32, height = 64
+        var bytes = [UInt8](repeating: 0, count: width * height * 4)
+        for row in 0..<height {
+            let v = 1 - Float(row) / Float(height - 1)
+            for column in 0..<width {
+                let u = Float(column) / Float(width - 1)
+                let (warmth, a) = fieldLight(u: u, v: v)
+                let i = (row * width + column) * 4
+                bytes[i] = 255
+                bytes[i + 1] = UInt8((255 * (1 - 0.14 * warmth)).rounded())
+                bytes[i + 2] = UInt8((255 * (1 - 0.38 * warmth)).rounded())
+                bytes[i + 3] = UInt8((a * 255).rounded())
+            }
+        }
+        guard let provider = CGDataProvider(data: Data(bytes) as CFData),
+              let image = CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: width * 4,
+                                  space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                  bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.last.rawValue),
+                                  provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
+        else { return nil }
+        return try? TextureResource(image: image, withName: "hoverboard.perfectField", options: .init(semantic: .color))
+    }()
+
+    /// The PERFECT field's light at texture (u, v): its warmth (0 white at the rim … 1 amber high
+    /// up) and alpha. `v` is the height up the curtain; `u` how far toward an end (`fieldEnd`).
+    /// Full at the rim, two-thirds a fifth of the way up, under a third by halfway, exactly 0 at its
+    /// own top (an S-curve, not a cut), so no row of the curtain ever shows an edge.
+    nonisolated static func fieldLight(u: Float, v: Float) -> (warmth: Float, alpha: Float) {
+        let reach = fieldEnd(u)
+        let w = v / reach
+        guard w < 1 else { return (1, 0) }
+        let base = 0.4 * exp(-3.2 * w) + 0.6 * pow(1 - w, 1.6)
+        let top = 1 - HoverboardReaction.smooth(0.5, 1, Double(w))
+        let ends = 1 - 0.8 * Float(HoverboardReaction.smooth(0.75, 1, Double(u)))
+        return (Float(HoverboardReaction.smooth(0, 0.8, Double(w))), base * Float(top) * ends)
+    }
+
+    /// How high the PERFECT field's light reaches at end-ness `u` (share of the curtain): full at the
+    /// front and back, lower toward the ends.
+    nonisolated static func fieldEnd(_ u: Float) -> Float { 1 - 0.45 * Float(HoverboardReaction.smooth(0.5, 1, Double(u))) }
 
     private static func fieldMaterial(_ key: FieldKey) -> any RealityKit.Material {
         if let made = fieldMade[key] { return made }
@@ -881,8 +932,13 @@ final class HoverboardReactionFX {
         let color = uiColor(tone(key.kind, key.tone))
         // White with a straight-alpha fade, tinted (a premultiplied texture darkened the field's
         // thin top into a dark comb; an opacity texture was ignored and drew flat panels).
-        if let fieldTexture { material.color = .init(tint: color, texture: .init(fieldTexture)) } else { material.color = .init(tint: color) }
+        let texture = key.kind == .clear ? clearFieldTexture ?? fieldTexture : fieldTexture
+        if let texture { material.color = .init(tint: color, texture: .init(texture)) } else { material.color = .init(tint: color) }
         material.blending = .transparent(opacity: .init(scale: Float(key.level) / 8 * 0.85))
+        // Light, not a surface: it never writes depth. The curtain stands in front of the rider's
+        // legs; a field that wrote depth and drew before the translucent mascot hid the legs behind
+        // its whole quad, cutting them off in a hard line at its top (iPad, 1 December 2026).
+        material.writesDepth = false
         fieldMade[key] = material
         return material
     }
@@ -1135,8 +1191,8 @@ nonisolated enum RimOutline {
 
     /// One segment of the energy field, with material slot `index`: a curtain from the rim's outer
     /// lip up `fieldHeight`, both sides drawn, its light fading upward (texture v, kept inside the
-    /// texture so its bright base never wraps onto the top edge). Unlike the rim's skin, the
-    /// segments touch: a glow, not a fence.
+    /// texture so its bright base never wraps onto the top edge) and, for PERFECT, toward the
+    /// board's ends (texture u). Unlike the rim's skin, the segments touch: a glow, not a fence.
     static func field(_ index: Int) -> MeshDescriptor {
         let columns = 5
         let n = Float(HoverboardReaction.segments)
@@ -1147,7 +1203,11 @@ nonisolated enum RimOutline {
             let r = rim(u0 + (u1 - u0) * s, ox: 0.0125, oy: 0.012, height: 0.012)
             positions.append(r.position)
             positions.append(r.position + r.outward * fieldLean + SIMD3(0, fieldHeight, 0))
-            uvs.append([0.5, 0.03]); uvs.append([0.5, 0.97])
+            // u: how far toward the board's ends this column stands (0 front and back centre,
+            // 1 at an end, where the camera sees the curtain edge-on); the PERFECT field's light
+            // stands lower and softer there (`fieldEnd`). Positions are unchanged.
+            let end = min(1, abs(r.position.x) / (a - 0.0125))
+            uvs.append([end, 0.03]); uvs.append([end, 0.97])
         }
         var indices: [UInt32] = []
         for c in 0..<(columns - 1) {

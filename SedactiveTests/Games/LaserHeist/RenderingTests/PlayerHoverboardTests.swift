@@ -497,6 +497,60 @@ struct PlayerHoverboardTests {
         layer.remove()
     }
 
+    /// PERFECT's field is light, not a band (1 December 2026, iPad review: a flat gold rectangle
+    /// with a hard top across the legs). Brightest on the rim, dissipating to exactly nothing at its
+    /// own top, lower and dimmer toward the board's ends; no field material writes depth, so the
+    /// curtain can never cut the rider's legs off along its top.
+    @Test func thePerfectFieldIsLightRisingFromTheRimNotARectangle() async throws {
+        typealias FX = HoverboardReactionFX
+        // Strongest at the rim, falling steadily, and nothing left at the light's reach.
+        for u: Float in [0, 0.5, 0.8, 1] {
+            let column = stride(from: Float(0), through: 1, by: 1 / 63).map { FX.fieldLight(u: u, v: $0).alpha }
+            #expect(zip(column, column.dropFirst()).allSatisfy { $0 >= $1 }, "u \(u): falls upward")
+            #expect(FX.fieldLight(u: u, v: FX.fieldEnd(u)).alpha == 0, "u \(u): no top edge")
+            // No step anywhere up the curtain (the old top read as a line).
+            #expect(zip(column, column.dropFirst()).allSatisfy { $0 - $1 < 0.08 }, "u \(u): smooth")
+        }
+        #expect(FX.fieldLight(u: 0, v: 0).alpha > 0.95)
+        #expect(FX.fieldLight(u: 0, v: 0.5).alpha < 0.35, "dissipated by halfway")
+        // Toward the ends, where the camera sees the curtain edge-on: lower and fainter, so the
+        // glow's outline is an arch, not a box with bright sides.
+        #expect(FX.fieldEnd(1) < 0.6 && FX.fieldEnd(0) == 1)
+        #expect(FX.fieldLight(u: 1, v: 0).alpha < 0.25 * FX.fieldLight(u: 0, v: 0).alpha)
+        // Warm white at the rim, amber higher up.
+        #expect(FX.fieldLight(u: 0, v: 0).warmth == 0 && FX.fieldLight(u: 0, v: 0.6).warmth > 0.8)
+
+        let (scene, layer) = try await Self.sceneWithBoards()
+        let board = try #require(layer.hoverboards[.player1])
+        scene.presentOutcome(.clear, for: .player1)
+        for _ in 0..<12 { board.step(dt: 1 / 60) } // the golden peak
+        let reaction = try #require(board.root.children.first { $0.name == "hoverboard.reaction" })
+        let field = try #require(reaction.children.first { $0.name == "hoverboard.energyField" } as? ModelEntity)
+        #expect(field.isEnabled)
+        let materials = field.model?.materials.compactMap { $0 as? UnlitMaterial } ?? []
+        #expect(materials.count == HoverboardReaction.segments && materials.allSatisfy { !$0.writesDepth })
+        layer.remove()
+    }
+
+    /// The board's floor light and shade are decals, not surfaces (1 December 2026): they never
+    /// write depth. The underglow lies 2 cm above the floor; drawn first, its rectangle hid a
+    /// vertical laser's red floor pool (1.2 cm up) along straight edges.
+    @Test func theBoardsFloorLightNeverClipsOtherFloorLight() async throws {
+        let (scene, layer) = try await Self.sceneWithBoards()
+        let board = try #require(layer.hoverboards[.player1])
+        for name in ["hoverboard.underglow", "hoverboard.contactShadow"] {
+            let decal = try #require(Self.entity(named: name, in: board.root) as? ModelEntity, "\(name)")
+            let materials = decal.model?.materials.compactMap { $0 as? UnlitMaterial } ?? []
+            #expect(!materials.isEmpty && materials.allSatisfy { !$0.writesDepth }, "\(name)")
+        }
+        // Its PERFECT and ZAPPED tints too.
+        scene.presentOutcome(.clear, for: .player1)
+        for _ in 0..<6 { board.step(dt: 1 / 60) }
+        let tinted = try #require(Self.entity(named: "hoverboard.underglow", in: board.root) as? ModelEntity)
+        #expect(tinted.model?.materials.compactMap { $0 as? UnlitMaterial }.allSatisfy { !$0.writesDepth } == true)
+        layer.remove()
+    }
+
     @Test("Each board's own lights answer only its own player's verdict and come back exactly as authored")
     func boardsFollowEachPlayersVerdict() async throws {
         let (scene, layer) = try await Self.sceneWithBoards()

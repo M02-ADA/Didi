@@ -70,11 +70,41 @@ import Testing
         try rig.run(to: 58)
         let spawn = try #require(rig.diamonds.first { $0.placementPlayer == player })
         #expect(spawn.eligiblePlayers == Set(PlayerID.allCases))
-        #expect(rig.hearts.allSatisfy { $0.eligiblePlayers.count == 1 && $0.placementPlayer == nil })
+        // Co-op hearts are shared too, each keeping its lane (1 December 2026).
+        #expect(rig.hearts.allSatisfy { $0.eligiblePlayers == Set(PlayerID.allCases) && $0.placementPlayer != nil })
         let state = LaserDiamondState(spawn: spawn, lifetime: .passage)
         let presentation = LaserReplayPresentation.normalDiamonds([spawn.id: state], layout: rig.input.playerPlaneLayout)
         #expect(presentation.first?.lane == player)
         return spawn
+    }
+
+    /// Co-op hearts restore the TEAM's health, so either avatar's contact collects them, as with
+    /// corridor diamonds (1 December 2026). Per-lane eligibility ignored the partner's real contact:
+    /// some of a lane's heart placements lie on the centre line between the mascots. Collected once
+    /// only, whoever touches it and however often; drawn in its own lane.
+    @Test(arguments: [false, true])
+    func scheduledCoopHeartIsCollectedOnceByEitherAvatar(partnerCollects: Bool) throws {
+        var probe = try Rig()
+        try probe.run(to: 58)
+        let heart = try #require(probe.hearts.first)
+        let lane = try #require(heart.placementPlayer)
+        #expect(heart.eligiblePlayers == Set(PlayerID.allCases))
+        let collector = partnerCollects ? try #require(PlayerID.allCases.first { $0 != lane }) : lane
+        var rig = try Rig()
+        try rig.run(to: heart.entry + 0.1)
+        #expect(rig.game.heart?.id == heart.id)
+        let health = rig.game.teamHealth, full = rig.configuration.initialTeamHealth
+        rig.game.collectHeart(id: heart.id, players: [collector])
+        #expect(rig.game.heart == nil && rig.game.lastHeartPickup?.id == heart.id)
+        // One life at most, never above the start; nothing at full health.
+        #expect(rig.game.teamHealth == min(full, health + 1) && rig.game.lastHeartPickup?.restored == (health < full))
+        // Once only: another touch, by either avatar, changes nothing.
+        let after = rig.game.teamHealth
+        for player in PlayerID.allCases { rig.game.collectHeart(id: heart.id, players: [player]) }
+        #expect(rig.game.teamHealth == after && rig.game.teamScore == 0)
+        // Drawn in its lane, as before.
+        let state = LaserDiamondState(spawn: heart, lifetime: .passage)
+        #expect(LaserReplayPresentation.normalDiamonds([heart.id: state], layout: rig.input.playerPlaneLayout).first?.lane == lane)
     }
 
     @Test(arguments: PlayerID.allCases, [false, true])

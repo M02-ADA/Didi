@@ -31,6 +31,9 @@ final class LaserReplayPresentation {
     private var heartArt: HeartArt?
     private var heartLoad: Task<Void, Never>?
     private var shownHeart: HeartCollectible?
+    /// The shown heart's contact sphere at the previous frame, so contact sweeps the heart's travel
+    /// between frames (as normal diamonds do) instead of sampling one point per frame.
+    private var heartContactSample: (id: UUID, center: SIMD3<Float>, time: Double)?
     let pawBoardDiamonds = PawBoardDiamondPresentation()
     #if DEBUG
     private var dropoutProbe = LiveEvidenceDropoutProbe()
@@ -309,7 +312,9 @@ final class LaserReplayPresentation {
             }
             return
         }
-        guard let player = PlayerID.allCases.first(where: { spawn.eligiblePlayers.contains($0) }), let heartArt else { return }
+        // Drawn in its own lane, whoever may collect it (a co-op heart is shared, like a corridor diamond).
+        guard let player = spawn.placementPlayer ?? PlayerID.allCases.first(where: { spawn.eligiblePlayers.contains($0) }),
+              let heartArt else { return }
         if shownHeart?.target != spawn.id {
             shownHeart?.retire()
             let heart = heartArt.makeHeart(generation: state.sessionGeneration, target: spawn.id)
@@ -323,13 +328,18 @@ final class LaserReplayPresentation {
         position.x += display.offsetX * scene.mapping.metersPerGameUnit
         position.z -= scene.layout.travelSpeed * Float((spawn.entry + spawn.exit) / 2 - time)
         heart.root.position = position
+        let sphere = heart.bodyContactSphere
+        let previous = heartContactSample.flatMap { $0.id == spawn.id ? (center: $0.center, time: $0.time) : nil }
+        heartContactSample = (spawn.id, sphere.center, time)
         guard session.phase == .running, time >= spawn.entry,
               let snapshot = session.latestSnapshot, let avatars = scene.robotAvatars else { return }
-        let sphere = heart.bodyContactSphere
         guard sphere.radius > 0 else { return }
+        // The heart's travel since the last frame (5.2 m/s: 9 cm a frame at 60 fps, more in a long
+        // frame), clipped to its pickup window: a glancing touch between two samples still counts.
+        let path = AvatarDiamondContactCapsule.sweep(from: previous, to: sphere, at: time, entry: spawn.entry)
         let contacts = spawn.eligiblePlayers.filter { id in
             snapshot.players[id]?.trackingStatus == .reliable && avatars.diamondContactBody(id).contains {
-                $0.overlaps(center: sphere.center, radius: sphere.radius)
+                $0.overlaps(path)
             }
         }
         if !contacts.isEmpty { session.collectAvatarHeart(id: spawn.id, players: contacts, frameHost: frameHost) }

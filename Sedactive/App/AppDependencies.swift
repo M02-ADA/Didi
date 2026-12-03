@@ -43,6 +43,7 @@ import Foundation
     // `-perfLog` (Kevin, DEBUG only): the perf log reads the pipeline's own capture statistics.
     let captureMetrics = camera.frames.metrics
     LaserPerfMonitor.cameraStatistics = { captureMetrics.snapshot }
+    LaserPerfMonitor.cameraWindow = { captureMetrics.takeWindow() }
     LaserPerfMonitor.start()
     #endif
     #if DEBUG
