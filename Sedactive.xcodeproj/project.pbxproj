@@ -459,6 +459,7 @@
 				DEVELOPMENT_TEAM = LG4M4S46YZ;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "Sedactive-Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = Didi;
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_NSCameraUsageDescription = "Didi uses the camera to track players' body movements and enable interactive gameplay.";
@@ -496,6 +497,7 @@
 				DEVELOPMENT_TEAM = LG4M4S46YZ;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "Sedactive-Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = Didi;
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_NSCameraUsageDescription = "Didi uses the camera to track players' body movements and enable interactive gameplay.";
