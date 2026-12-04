@@ -1089,6 +1089,7 @@ final class GameSessionCoordinator {
             + " · poses +\(poses) commits +\(commits) stale +\(delta(tracking.staleRejected, lastBeat.stale))"
             + " expiries +\(delta(tracking.expiries, lastBeat.expiries)) · samples tried +\(max(0, tried - lastBeat.tried))"
             + " · last mask \(mask) · thermal \(thermal) → \(verdict)"
+            + " · " + TrackingGateProbe.summary(TrackingGateProbe.take(), seconds: first ? 2 : now - lastBeat.at)
             + (controls.debugZones.isEmpty ? "" : " · boxes: \(controls.debugZones)"))
         lastBeat = (now, flow.completed, tracking.accepted, tracking.staleRejected, tracking.expiries, tried, windows)
     }

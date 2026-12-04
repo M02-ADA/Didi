@@ -298,10 +298,16 @@ nonisolated struct CalibrationSession: Sendable {
   private(set) var phase: StandingCalibrationPhase = .idle
   private(set) var candidate: StandingCalibrationCandidate?
   /// Agreeing samples of the player furthest from complete (for the pair's progress).
+  ///
+  /// Read from each player's cached `samples` (1 December 2026, calibration freeze). This used to
+  /// rerun `agreeing` for both players on every read, and main-actor code reads `progress`
+  /// hundreds of times a second while calibrating (about 700/s measured through the live
+  /// composition), each read under the tracking gate's lock the camera worker also needs. With
+  /// full, noisy 40-sample windows one read cost about 1 ms (Simulator, Debug). The value is
+  /// unchanged: `observe` stores `min(sampleCount, agreeing(window).count)` in `samples` every
+  /// time it writes a window, and every reset zeroes both together.
   var count: Int {
-    (admission?.roster ?? PlayerID.allCases).map {
-      min(StandingCollectionPolicyV1.sampleCount, Self.agreeing(windows[$0] ?? []).count)
-    }.min() ?? 0
+    (admission?.roster ?? PlayerID.allCases).map { players[$0]?.samples ?? 0 }.min() ?? 0
   }
   private var serial: UInt64 = 0
   private var deadline = 0.0

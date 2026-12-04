@@ -131,4 +131,54 @@ struct VerticalLaserTests {
         laser.setPlacement(x: 0, worldZ: 0)
         #expect(laser.opacity == 1)
     }
+
+    /// The beam's glow is light, not a surface (1 December 2026): its halo quads never write depth.
+    /// The beam stands in the mascots' plane; drawn before the translucent mascots, a halo that wrote
+    /// depth hid the body behind its whole rectangle (a band of corridor through Lemon on the iPad).
+    /// The same material glows around the horizontal gates' beams.
+    @Test func itsGlowNeverHidesAMascotBehindItsRectangle() {
+        #expect(!LaserGateArt.halo.writesDepth)
+        // The two halo quads stand beside the core; every quad there that writes no depth is light.
+        var depthFree = 0
+        func walk(_ entity: Entity) {
+            if let model = entity as? ModelEntity {
+                depthFree += (model.model?.materials ?? []).filter { ($0 as? UnlitMaterial)?.writesDepth == false }.count
+            }
+            entity.children.forEach(walk)
+        }
+        walk(laser().root)
+        #expect(depthFree >= 2)
+    }
+
+    /// The beam's glow reaches both apertures (1 December 2026, iPad: it stopped in a hard line a
+    /// hand's width above the floor receiver while the core ran on). The flares and charge rings
+    /// standing in front of the glow at each end are light and write no depth, so they can never
+    /// hide the glow behind their squares; and each aperture draws its flat parts first and its
+    /// lights over them, so the landing's bloom stays on the receiver's plate.
+    @Test func itsGlowRunsIntoBothAperturesWithoutACut() {
+        #expect(!LaserGateArt.flare.writesDepth && !LaserGateArt.offFlare.writesDepth && !LaserGateArt.ring.writesDepth)
+        var groups: [(group: ModelSortGroup, order: Int32, writesDepth: Bool)] = []
+        func walk(_ entity: Entity) {
+            if let model = entity as? ModelEntity, let sorted = model.components[ModelSortGroupComponent.self],
+               let material = model.model?.materials.first as? UnlitMaterial {
+                groups.append((sorted.group, sorted.order, material.writesDepth))
+            }
+            entity.children.forEach(walk)
+        }
+        walk(laser().root)
+        // Two apertures (emitter, receiver), each surfaces first, then three lights (flare,
+        // powered-down flare, charge ring) that write no depth.
+        var byGroup: [[(order: Int32, writesDepth: Bool)]] = []
+        var seen: [ModelSortGroup] = []
+        for entry in groups {
+            if let i = seen.firstIndex(where: { $0 == entry.group }) { byGroup[i].append((entry.order, entry.writesDepth)) }
+            else { seen.append(entry.group); byGroup.append([(entry.order, entry.writesDepth)]) }
+        }
+        #expect(byGroup.count == 2)
+        for parts in byGroup {
+            let ordered = parts.sorted { $0.order < $1.order }
+            let lights = ordered.drop { $0.writesDepth }
+            #expect(lights.count == 3 && lights.allSatisfy { !$0.writesDepth }, "\(ordered)")
+        }
+    }
 }

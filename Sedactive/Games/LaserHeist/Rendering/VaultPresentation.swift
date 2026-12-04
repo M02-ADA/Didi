@@ -242,7 +242,8 @@ final class VaultPresentation {
     ///   begins, from the session's schedule, or `nil` when it isn't known
     ///   (production until Jevon exposes it). With it, the locked door comes
     ///   down the corridor like a laser gate; without it, it fades in at its stop.
-    func update(state: LaserGameState, travelDistance: Float, upcomingVaultIn: Double? = nil) {
+    func update(state: LaserGameState, travelDistance: Float, upcomingVaultIn: Double? = nil,
+                finalApproachElapsed: Double? = nil) {
         defer { hasApplied = true; updateHandCues() }
         if let fade = exiting?.fade, fade.isComplete { removeExiting() }
         if approach(state: state, upcomingVaultIn: upcomingVaultIn) { return }
@@ -275,7 +276,27 @@ final class VaultPresentation {
         }
         if !passed { showOpenButtons(vault) }
         updateCountdown(vault, at: state.gameTime, failed: ended == .vaultFailed || failed.contains(vault.id))
-        place(travelDistance: travelDistance)
+        if let elapsed = finalApproachElapsed, opens {
+            // The Final Vault approach moves the corridor on presentation time while game time
+            // is held. Give this departing gate its own displacement so its panels clear first.
+            if finalPassageClearAt == nil,
+               scene.vaultDoorIsClear(openFor: 0, reduceMotion: reducesMotion()) {
+                finalPassageClearAt = elapsed
+            }
+            let distance = Self.finalPassageDistance(elapsed: elapsed, clearAt: finalPassageClearAt)
+            place(travelDistance: travelDistance + distance)
+        } else {
+            place(travelDistance: travelDistance)
+        }
+    }
+
+    static func finalPassageDistance(elapsed: Double, clearAt: Double?) -> Float {
+        guard let clearAt else { return 0 }
+        let end = LaserFinalVaultTimeline.approach.upperBound
+        guard clearAt < end else { return FinalVaultPresentation.approachDistance }
+        let progress = Float(min(1, max(0, (elapsed - clearAt) / (end - clearAt))))
+        let eased = progress * progress * (3 - 2 * progress)
+        return FinalVaultPresentation.approachDistance * eased
     }
 
     /// Hides the door, countdown and indicators; called when the session stops.
@@ -290,6 +311,7 @@ final class VaultPresentation {
         vaultID = nil
         anchor = nil
         openedID = nil
+        finalPassageClearAt = nil
         greenID = nil
         passedID = nil
         handedOffID = nil
@@ -309,6 +331,7 @@ final class VaultPresentation {
 
     /// When the current door opened (game time), for `holdsTravel`.
     private var openedAt: Double?
+    private var finalPassageClearAt: Double?
 
     /// PASSAGE CLEAR BEFORE TRAVEL (iPad, 12 November 2026: the mascots moved on while the door
     /// was still opening and passed through its panels). The next minute starts at the gate's
@@ -490,6 +513,7 @@ final class VaultPresentation {
         if !arrived, !hidden, scene.vaultDoorDepth != nil { handOffPreviousDoor() }
         vaultID = vault.id
         openedID = nil
+        finalPassageClearAt = nil
         greenID = nil
         failedID = nil
         hidden = false

@@ -90,10 +90,7 @@ struct ResultsView: View {
     private var scoreCard: some View {
         SketchArtboard {
             ZStack {
-                Image("LaserHeistUI/home-frame")
-                    .resizable()
-                    .scaledToFill()
-                    .sketchBackdrop()
+                VaultFrameBackdrop()
                 if isGameOver {
                     GameOverMascots()
                 } else {

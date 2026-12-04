@@ -176,6 +176,15 @@ final class VerticalLaser {
         add(receiverOffLens, at: [0, bottomY + 0.0014, 0], scale: [Self.sizes.lens, Self.sizes.lens, 1], orientation: Self.up)
         add(floorPool, at: [0, floorY + 0.012, 0], scale: [Self.sizes.pool, Self.sizes.pool, 1], orientation: Self.up)
         add(impactRing, at: [0, floorY + 0.014, 0], orientation: Self.up)
+        // Each aperture's flat parts, then the light on them, always in that order (1 December
+        // 2026): the flares and rings write no depth (`LaserGateArt.light`), so nothing else keeps
+        // the receiver's plate and lenses from drawing over the flare's bloom.
+        let apertures: [[ModelEntity]] = [[emitterOffLens, emitterLens, emitterOffFlare, emitterRing, emitterFlare],
+                                          [top, receiverOffLens, receiverLens, receiverOffFlare, receiverRing, receiverFlare]]
+        for parts in apertures {
+            let group = ModelSortGroup()
+            for (order, part) in parts.enumerated() { part.components.set(ModelSortGroupComponent(group: group, order: Int32(order))) }
+        }
     }
 
     /// The camera-facing beam layers, back to front: path, glow, core, flash, tip and packets, flares.

@@ -47,6 +47,7 @@ final class RoundSmokeUITests: XCTestCase {
     func testInputSelectionCanOpenReplayAndReturnWithoutStartingCamera() {
         let app = XCUIApplication()
         app.launchArguments += ["-showHomeDebugTools", "-showGameplayDebugTools"]
+        LaserHeistJourney.markTutorialCompleted(app)
         app.launch()
         let replay = app.buttons["chooseReplay"]
         let camera = app.buttons["startMission"]   // Sketch Home: camera setup follows the two Set Up steps

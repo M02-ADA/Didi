@@ -255,10 +255,14 @@ final class LeanTutorial {
         stage = .diamondTimeDemo
     }
 
-    func finishDiamondTime(_ round: FTUEDiamondTimeSession, generation: UUID) {
+    /// Returns whether this is the player's first completion through Start Mission.
+    @discardableResult
+    func finishDiamondTime(_ round: FTUEDiamondTimeSession, generation: UUID) -> Bool {
         guard self.generation == generation, round.inputs.context.sessionGeneration == generation,
-              stage == .diamondTimeDemo, !isSuspended, round.isComplete else { return }
+              stage == .diamondTimeDemo, !isSuspended, round.isComplete else { return false }
+        let firstTraining = !replayForVisit && !isCompleted
         completeProgressModule()
+        return firstTraining && isCompleted
     }
 
     func finishVaultButtonIntroduction(generation: UUID) {

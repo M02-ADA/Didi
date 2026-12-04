@@ -10,6 +10,7 @@ import SwiftUI
 struct LaserHeistIntroView: View {
     let flow: LaserInputFlow
     @Environment(GameplayHighScore.self) private var highScore
+    @Environment(\.ftueStartMissionSpotlight) private var missionSpotlight
     /// DEBUG: opens the real-camera game scene preview (Edo's PR #31 route,
     /// owned by `ContentView`); `nil` hides the entry.
     var onInGameCamera: (() -> Void)? = nil
@@ -31,18 +32,26 @@ struct LaserHeistIntroView: View {
             switch screen {
             case .home:
                 HomeView(highScore: highScore.highScore, onStart: {
+                    guard !requiresFixtureTraining else { return }
+                    missionSpotlight.wrappedValue = false
                     flow.cancelLeanTutorialReplay()
                     show(.introVideo)
                 }, onReplayTutorial: {
-                    guard flow.requestLeanTutorialReplay() else { return }
+                    // The staging QA fixture still exercises first-time onboarding. The
+                    // developer branch's normal Home enters FTUE only on this explicit request.
+                    if !requiresFixtureTraining {
+                        guard flow.requestLeanTutorialReplay() else { return }
+                    }
                     // The actual corridor/FTUE needs accepted setup. Help skips the story detour,
                     // not mode selection, camera binding, calibration or readiness.
                     show(.setup)
-                })
-                    .overlay(alignment: .bottom) { homeOptions }
+                }, requiresTraining: requiresFixtureTraining)
+                    .overlay(alignment: .bottom) {
+                        if !missionSpotlight.wrappedValue { homeOptions }
+                    }
                     #if DEBUG
                     .overlay(alignment: .topLeading) {
-                        if developerTools.isEnabled, let onSoloAvatarPreview {
+                        if developerTools.isEnabled, !missionSpotlight.wrappedValue, let onSoloAvatarPreview {
                             Button(action: onSoloAvatarPreview) {
                                 Image(systemName: "person.crop.rectangle")
                                     .font(.system(size: 18, weight: .semibold))
@@ -92,6 +101,14 @@ struct LaserHeistIntroView: View {
         .onDisappear { flow.cancelLeanTutorialReplay() }
     }
 
+    private var requiresFixtureTraining: Bool {
+        #if DEBUG
+        FTUEOnboardingPreview.isRequested && !flow.leanTutorial.isCompleted
+        #else
+        false
+        #endif
+    }
+
     private func show(_ next: Screen) {
         AudioService.shared.play(.uiTap)
         screen = next
@@ -108,7 +125,7 @@ struct LaserHeistIntroView: View {
         #if DEBUG
         // Explicit Simulator visual QA only. Reuse the existing synthetic FTUE fixture;
         // production always follows the real setup path below.
-        if FTUEOnboardingPreview.isRequested ||
+        if (FTUEOnboardingPreview.isRequested && !flow.leanTutorial.isCompleted) ||
             (ProcessInfo.processInfo.arguments.contains("-homeHelpFTUEPreview") && flow.tutorialReplayRequested) {
             if flow.tutorialReplayRequested { LeanFTUEPreviewLaunch.requestManualReplay() }
             flow.showReplay()

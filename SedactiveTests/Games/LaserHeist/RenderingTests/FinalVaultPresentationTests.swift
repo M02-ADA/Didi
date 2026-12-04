@@ -378,6 +378,53 @@ struct FinalVaultPresentationTests {
                        teamHealth: 5, teamScore: 0, encounters: [], missionProgress: 5, missionTarget: 5, vault: nil)
     }
 
+    @Test func theFinalButtonGateWaitsForClearanceAndEasesOutDuringApproach() {
+        let clear = VaultDoor.openingDuration(reduceMotion: false)
+        let end = LaserFinalVaultTimeline.approach.upperBound
+        let fullDistance = FinalVaultPresentation.approachDistance
+        #expect(VaultPresentation.finalPassageDistance(elapsed: 0.4, clearAt: nil) == 0)
+        #expect(VaultPresentation.finalPassageDistance(elapsed: end, clearAt: nil) == 0)
+        #expect(VaultPresentation.finalPassageDistance(elapsed: clear, clearAt: clear) == 0)
+        let samples = (0...30).map {
+            VaultPresentation.finalPassageDistance(elapsed: clear + Double($0) / 30 * (end - clear),
+                                                clearAt: clear)
+        }
+        #expect(zip(samples, samples.dropFirst()).allSatisfy { $0 < $1 })
+        #expect(abs(samples[15] - fullDistance / 2) < 0.001)
+        #expect(samples.last == fullDistance)
+    }
+
+    @Test func finalButtonGateHoldsWhileTheVaultAndCorridorApproach() async throws {
+        let scene = try await scene(robots: true)
+        scene.installVaultDoor(try #require(await LaserScene.loadVaultDoorArtwork()))
+        let presenter = GameplayScenePresenter(scene: scene, configuration: try configuration(), encounters: [])
+        presenter.vault.liveConsoles = { [weak scene] in scene?.robotAvatars?.consoles[$0] }
+        let gateID = UUID()
+        func round(_ phase: LaserRoundPhase, opened: Bool) -> LaserGameState {
+            LaserGameState(sessionGeneration: generation, phase: phase, gameTime: 60, activityProgress: 60,
+                           teamHealth: 5, teamScore: 0, encounters: [], missionProgress: opened ? 5 : 4,
+                           missionTarget: 5, vault: .init(id: gateID, deadline: 65,
+                               buttons: [.player1: [.activate], .player2: [.activate]], opened: opened))
+        }
+        presenter.apply(state: round(.vault, opened: false), events: [], snapshot: nil)
+        let depth = try #require(scene.vaultDoorDepth)
+        var entry = LaserFinalVaultEntry(roster: PlayerID.allCases)
+        presenter.apply(state: round(.diamondTime, opened: true), events: [], snapshot: nil,
+                        finalVault: entry, usesLiveFinalGatePassage: true)
+        #expect(scene.vaultDoorState == .open)
+        entry.advance(by: 0.25)
+        presenter.apply(state: round(.diamondTime, opened: true), events: [], snapshot: nil,
+                        finalVault: entry, usesLiveFinalGatePassage: true)
+        #expect(scene.vaultDoorDepth == depth)
+        let wall = try entity(scene, "finalVault.wall")
+        let approach = FinalVaultPresentation.approachTravel(at: entry.elapsed, speed: scene.layout.travelSpeed)
+        #expect(abs(wall.position.z - (FinalVaultPresentation.stopZ - FinalVaultPresentation.approachDistance + approach)) < 0.001)
+        #expect(scene.cameraWorldPosition == scene.layout.cameraPosition)
+        for player in PlayerID.allCases {
+            #expect(scene.robotAvatars?.robots[player]?.container.isEnabled == true)
+        }
+    }
+
     @Test func diamondTimeDiamondsAppearOnlyInsideTheVault() async throws {
         let scene = try await scene()
         scene.installDiamondArt(await LaserScene.loadDiamondArtwork())

@@ -405,6 +405,10 @@ final class PlayerHoverboard {
         }
         material.color = .init(tint: .white, texture: .init(texture))
         material.blending = .transparent(opacity: 1.0)
+        // A decal of light or shade on the floor, not a surface: it never writes depth (1 December
+        // 2026). The underglow lies 2 cm above the floor, over other floor light; drawn first, its
+        // rectangle hid a vertical laser's red pool (1.2 cm up) along straight edges.
+        material.writesDepth = false
         return material
     }
 }

@@ -11,6 +11,22 @@ final class DeveloperModeUITests: XCTestCase {
         return app
     }
 
+    func testNewPlayerCanStartMissionWithoutCompletingTheTutorial() {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let app = XCUIApplication()
+        app.launchEnvironment["FTUE_ONBOARDING_TEST_SUITE"] = "LaserHeist.FTUEOnboardingTest.\(UUID())"
+        app.launch()
+
+        let start = app.buttons["startMission"]
+        XCTAssertTrue(start.waitForExistence(timeout: 20))
+        XCTAssertTrue(start.isEnabled)
+        XCTAssertTrue(app.buttons["replayTutorial"].isHittable)
+        XCTAssertFalse(app.descendants(matching: .any)["ftueWelcomeHint"].exists)
+        start.tap()
+        XCTAssertTrue(app.buttons["skipIntroVideo"].waitForExistence(timeout: 20))
+    }
+
     func testHomeExposesOnlyThePlayerSelectorInDeveloperMode() {
         let app = launch()
         let picker = app.segmentedControls["playerModeSelector"]

@@ -62,6 +62,10 @@ nonisolated final class CameraCaptureMetrics: Sendable {
     #if DEBUG
       var previewBytes = 0
       var anatomyInspectionBudget: CameraPreviewBudget?
+      /// Since the last `takeWindow()` (calibration freeze diagnostics, 1 December 2026): the
+      /// longest pause between delivered frames and between finished frames (a frozen preview or
+      /// a stalled Vision worker), and the slowest single frame's processing.
+      var windowDeliveryGap = 0.0, windowCompletionGap = 0.0, windowSlowest = 0.0
     #endif
     var ownedBytes: Int {
       let (base, overflow) = sourceBytes.addingReportingOverflow(workspaceBytes)
@@ -107,6 +111,9 @@ nonisolated final class CameraCaptureMetrics: Sendable {
     state.withLock {
       guard $0.context == metadata.context else { return }
       if $0.delivered < .max { $0.delivered += 1 }
+      #if DEBUG
+        if let last = $0.lastCapture { $0.windowDeliveryGap = max($0.windowDeliveryGap, metadata.capturedAt - last) }
+      #endif
       $0.firstCapture = $0.firstCapture ?? metadata.capturedAt
       $0.lastCapture = metadata.capturedAt
       $0.lastFrame = metadata
@@ -125,6 +132,10 @@ nonisolated final class CameraCaptureMetrics: Sendable {
     state.withLock {
       guard $0.context == frame.metadata.context else { return }
       if $0.processed < .max { $0.processed += 1 }
+      #if DEBUG
+        if let last = $0.lastCompletion { $0.windowCompletionGap = max($0.windowCompletionGap, completedAt - last) }
+        $0.windowSlowest = max($0.windowSlowest, completedAt - startedAt)
+      #endif
       $0.firstCompletion = $0.firstCompletion ?? completedAt
       $0.lastCompletion = completedAt
       $0.wait.record(seconds: startedAt - frame.admittedAt)
@@ -157,6 +168,14 @@ nonisolated final class CameraCaptureMetrics: Sendable {
     }
   }
   #if DEBUG
+    /// The window maxima since the last call (seconds), then zeroed.
+    func takeWindow() -> (deliveryGap: Double, completionGap: Double, slowest: Double) {
+      state.withLock {
+        let value = ($0.windowDeliveryGap, $0.windowCompletionGap, $0.windowSlowest)
+        $0.windowDeliveryGap = 0; $0.windowCompletionGap = 0; $0.windowSlowest = 0
+        return value
+      }
+    }
     func attachAnatomyInspectionBudget(_ budget: CameraPreviewBudget) {
       state.withLock { if $0.anatomyInspectionBudget == nil { $0.anatomyInspectionBudget = budget } }
     }
