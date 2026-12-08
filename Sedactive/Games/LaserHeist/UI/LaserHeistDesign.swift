@@ -98,9 +98,14 @@ struct SketchArtboard<Background: View, Content: View>: View {
 /// The vault surround is decorative. Fill the viewport with the whole frame
 /// so its corners and overhead light stay visible on both wide and 4:3 iPads.
 struct VaultFrameBackdrop: View {
+    // The exported PNG is 2840 px wide, including 42 px of nonopaque
+    // padding on each side. The viewport should start at the solid artwork.
+    private static let horizontalBleed = 2840.0 / (2840.0 - 2 * 42.0)
+
     var body: some View {
         Image("LaserHeistUI/home-frame")
             .resizable()
+            .scaleEffect(x: Self.horizontalBleed, y: 1)
             .sketchBackdrop()
     }
 }
