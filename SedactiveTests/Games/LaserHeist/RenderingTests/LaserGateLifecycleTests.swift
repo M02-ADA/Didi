@@ -115,6 +115,24 @@ struct LaserGateLifecycleTests {
         }
         #expect(try entity("laserFeedback.cue").components[OpacityComponent.self]?.opacity == 0)
     }
+
+    @Test("Authored impact spark blends over mascots without writing depth")
+    func impactSparkDoesNotOccludeMascot() async throws {
+        let artwork = try #require(await LaserScene.loadLaserGateArtwork())
+        let gate = try #require(LaserGate(artwork: artwork))
+        let spark = gate.makeImpactSpark()
+        let model = try #require(spark.components[ModelComponent.self])
+        #expect(!model.materials.isEmpty)
+        for material in model.materials {
+            if let shader = material as? ShaderGraphMaterial {
+                #expect(!shader.writesDepth)
+            } else {
+                let unlit = try #require(material as? UnlitMaterial)
+                #expect(!unlit.writesDepth)
+            }
+        }
+        #expect(spark.components[ModelSortGroupComponent.self]?.order == 1)
+    }
 }
 
 /// The art's fairness rule: a miss is judged at one band edge (a DUCK clears

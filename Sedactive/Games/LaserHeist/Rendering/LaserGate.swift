@@ -192,6 +192,21 @@ final class LaserGate {
                 slot.transform = .identity
             }
             spark.transform.translation = [0, 0, 0.075]
+            // The authored alpha should blend without letting clear pixels occlude the scene.
+            if var model = spark.components[ModelComponent.self] {
+                model.materials = model.materials.map { material in
+                    if var shader = material as? ShaderGraphMaterial {
+                        shader.writesDepth = false
+                        return shader
+                    }
+                    if var unlit = material as? UnlitMaterial {
+                        unlit.writesDepth = false
+                        return unlit
+                    }
+                    return material
+                }
+                spark.components.set(model)
+            }
             // The charge ring lies on the wall plate, so it gathers into the aperture
             // instead of poking through the wall beside it.
             ring.position = [outward * (Self.wallInset - 0.01), 0, 0]
@@ -286,6 +301,7 @@ final class LaserGate {
         let spark = emitters[0].spark.clone(recursive: true)
         spark.transform = .identity
         spark.isEnabled = false
+        spark.components.set(ModelSortGroupComponent(group: RobotAvatarLayer.mascotSortGroup, order: 1))
         return spark
     }
 
@@ -370,12 +386,9 @@ final class LaserGate {
 
     /// The glow's spills covering `reach` of the span from the emitter end.
     private func layoutSpills(reach: Float) {
-        let sizes = spillSizes, r = max(reach, 0.001)
+        let sizes = spillSizes
         for (part, upper, height) in [(upperSpill, true, sizes.upper), (lowerSpill, false, sizes.lower)] {
-            var transform = spillRest(upper: upper, height: height)
-            transform.scale.x = r
-            transform.translation.x = originSide * (1 - r) / 2
-            part.transform = transform
+            part.transform = spillRest(upper: upper, height: height, reach: reach)
         }
     }
 
@@ -485,14 +498,15 @@ final class LaserGate {
                 // it fades in place.
                 let rest = beamTransform(reach: shownReach)
                 showBeam(reach: shownReach, opacity: 1)
-                settle(warning, from: rest, to: Self.reduceMotion ? rest : beamTransform(reach: 0), duration: 0.25, timing: .easeIn)
-                fade(warning, from: litWarning == nil ? 1 : 0.9, to: 0, duration: 0.25)
+                let retraction = Self.longestTransition
+                settle(warning, from: rest, to: Self.reduceMotion ? rest : beamTransform(reach: 0), duration: retraction, timing: .easeIn)
+                fade(warning, from: litWarning == nil ? 1 : 0.9, to: 0, duration: retraction)
                 showGlow()
                 floorLight.isEnabled = beamWasOn && floorLightOpacity > 0
                 riser.isEnabled = hasRiser
-                fade(glow, from: beamWasOn ? 1 : 0.9, to: 0, duration: 0.22)
+                fade(glow, from: beamWasOn ? 1 : 0.9, to: 0, duration: retraction)
                 fade(riser, from: 1, to: 0, duration: 0.18)
-                retractSpills(from: shownReach, duration: 0.22)
+                retractSpills(from: shownReach, duration: retraction)
                 if beamWasOn { drainPacket(duration: 0.22) }
             }
         }
@@ -601,11 +615,12 @@ final class LaserGate {
     }
 
     /// One spill quad at rest: anchored on its band edge, reaching `height` beyond it.
-    private func spillRest(upper: Bool, height: Float) -> Transform {
+    private func spillRest(upper: Bool, height: Float, reach: Float = 1) -> Transform {
         let sign: Float = upper ? 1 : -1
+        let r = max(reach, 0.001)
         var transform = Transform()
-        transform.translation = [0, sign * (bandHeight / 2 + height / 2), 0]
-        transform.scale = [1, height, 1]
+        transform.translation = [originSide * (1 - r) / 2, sign * (bandHeight / 2 + height / 2), 0]
+        transform.scale = [r, height, 1]
         // The texture fades upward from its bottom edge; below the band, turn it
         // half a turn in its own plane so it fades downward and still faces the camera.
         if !upper {
@@ -663,16 +678,10 @@ final class LaserGate {
 
     /// Retraction: the glow shrinks back toward the emitter with the beam.
     private func retractSpills(from reach: Float, duration: TimeInterval) {
-        let sizes = spillSizes, r = max(reach, 0.001)
+        let sizes = spillSizes
         for (part, upper, height) in [(upperSpill, true, sizes.upper), (lowerSpill, false, sizes.lower)] {
-            var from = spillRest(upper: upper, height: height)
-            from.scale.x = r
-            from.translation.x = originSide * (1 - r) / 2
-            var to = from
-            if !Self.reduceMotion {
-                to.scale.x = 0.001
-                to.translation.x = originSide * 0.5
-            }
+            let from = spillRest(upper: upper, height: height, reach: reach)
+            let to = Self.reduceMotion ? from : spillRest(upper: upper, height: height, reach: 0)
             settle(part, from: from, to: to, duration: duration, timing: .easeIn)
         }
     }
